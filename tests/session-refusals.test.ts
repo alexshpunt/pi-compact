@@ -20,6 +20,7 @@ function installed() {
   plugin.setup({
     addResolver: (registration: { resolver: ResourceResolver }) => { resolver = registration.resolver; },
     addFileOperationResolver: (handler: FileOperationResolver) => { fileOperation = handler; },
+    tool: () => ({ addSemanticHandler: () => {} }),
   } as never);
   if (!resolver || !fileOperation) throw new Error("Refusal handlers were not installed");
   return { resolver, fileOperation };
@@ -30,9 +31,9 @@ describe("session read-only protection", () => {
     const { resolver } = installed();
     for (const source of ["session:", "session:archive", "session:missing"]) {
       const result = await resolver.tryResolve(source, { cwd: "/tmp" });
-      expect(result.kind).toBe("failed");
-      if (result.kind !== "failed") throw new Error("expected refusal");
-      expect(result.error).toMatchObject({ code: "SESSION_EDIT_READ_ONLY", source, effect: "not-applied" });
+      expect(result.kind).toBe("resolved");
+      if (result.kind !== "resolved") throw new Error("expected resource");
+      await expect(result.resource.write?.([{ type: "text", text: "changed" }], { cwd: "/tmp" })).rejects.toMatchObject({ code: "SESSION_EDIT_READ_ONLY", source, effect: "not-applied" });
     }
     expect(await resolver.tryResolve("notes.txt", { cwd: "/tmp" })).toEqual({ kind: "not-handled" });
   });
