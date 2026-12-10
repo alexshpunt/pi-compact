@@ -135,6 +135,11 @@ for (const scenario of ["normal", "orphan", "broken-checkpoint"]) {
       const finalEntries = (await readFile(join(cwd, "session-final.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
       const states = finalEntries.filter((entry) => entry.type === "custom" && entry.customType === "probe-state");
       assert.equal(states.length, rounds, "extension records written before every trim survived");
+      const archive = await readFile(join(cwd, "session-archive.jsonl"), "utf8");
+      const final = await readFile(join(cwd, "session-final.jsonl"), "utf8");
+      const stored = new Set((archive + final).trimEnd().split("\n"));
+      const seen = (await readFile(join(cwd, "pre-trim-records.jsonl"), "utf8")).trimEnd().split("\n");
+      for (const line of seen) assert.ok(stored.has(line), `original entry ${JSON.parse(line).id} is preserved byte for byte`);
     }
 
     const shutdown = observations.find((entry) => entry.event === "shutdown");

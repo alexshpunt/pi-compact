@@ -79,6 +79,8 @@ export default function probe(pi: ExtensionAPI): void {
       record(ctx, "checkpoint-damaged");
       damaged = true;
     }
+    const sessionFile = ctx.sessionManager.getSessionFile();
+    if (sessionFile) appendFileSync(join(ctx.cwd, "pre-trim-records.jsonl"), readFileSync(sessionFile, "utf8").split("\n").slice(1).filter(Boolean).join("\n") + "\n");
     beforeContext = structuredClone(contextOf(ctx));
     record(ctx, "before-trim", {
       ...snapshot(ctx),
@@ -135,6 +137,8 @@ export default function probe(pi: ExtensionAPI): void {
   pi.on("session_shutdown", (_event, ctx) => {
     const file = ctx.sessionManager.getSessionFile();
     if (file) copyFileSync(file, join(ctx.cwd, "session-final.jsonl"));
+    const archive = file?.replace(/\.jsonl$/, ".archive.jsonl");
+    if (archive && existsSync(archive)) copyFileSync(archive, join(ctx.cwd, "session-archive.jsonl"));
     record(ctx, "shutdown", snapshot(ctx));
   });
 }

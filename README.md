@@ -16,9 +16,9 @@ Pi warns the agent when estimated context usage reaches 80%, and again at each f
 
 ## Session trimming
 
-After a successful compaction, the extension rewrites the session file in place, removing history hidden by the checkpoint while preserving the model context and extension state. The session keeps its file and ID. Validation or concurrent changes prevent an unsafe rewrite; there is no backup of removed history. Do not write to the same session from multiple Pi processes.
+After a successful compaction, the extension rewrites the session file in place, removing history hidden by the checkpoint while preserving the model context and extension state. The session keeps its file and ID. Validation or concurrent changes prevent an unsafe rewrite. Original removed or changed entries are appended, unchanged, to `X.archive.jsonl` beside session `X.jsonl` before replacement. Do not write to the same session from multiple Pi processes.
 
-The manual `/session-surgery` command previews a more aggressive rewrite and asks for confirmation. It creates a replacement session without tool history and removes the old file after switching. Removed history cannot be recovered.
+The manual `/session-surgery` command previews a more aggressive rewrite and asks for confirmation. It creates a replacement session without tool history and removes the old file after switching. Its `X.archive.jsonl` contains the original entries and any earlier archived history.
 
 Automatic trimming is enabled by default. To disable it, set `{"autoAfterCompaction": false}` in `~/.pi/agent/extensions/session-surgery.json` or, for a trusted project, `<project>/.pi/session-surgery.json`; the project setting takes precedence. Existing pi-session-surgery settings continue to work. Herdr Settings exposes the same setting under Compact. Configuration is read when a session starts. Invalid configuration disables automatic trimming for that session.
 

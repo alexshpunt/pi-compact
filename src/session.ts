@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { appendFileSync, readFileSync, renameSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
 import { chmod, mkdir, open, readFile, rename, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -507,6 +507,65 @@ async function writeAtomic(path: string, raw: Buffer, refuseExisting: boolean): 
   await chmod(path, 0o600);
 }
 
+/** Archive path for a persisted session. */
+export function archivePath(path: string): string {
+  return `${path.slice(0, -".jsonl".length)}.archive.jsonl`;
+}
+
+/** Append original JSONL records, completing an interrupted final write when possible. */
+function appendArchive(path: string, records: string[]): void {
+  const existing = existsSync(path) ? readFileSync(path) : Buffer.alloc(0);
+  const lastNewline = existing.lastIndexOf(0x0a);
+  const complete = existing.subarray(0, lastNewline + 1).toString("utf8");
+  const lines = complete ? complete.slice(0, -1).split("\n") : [];
+  const partial = existing.subarray(lastNewline + 1);
+  const known = new Set(lines);
+  for (const line of lines) JSON.parse(line);
+  let pending = records.filter((line) => !known.has(line));
+  let prefix = Buffer.alloc(0);
+  if (partial.length) {
+    const matches = pending.filter((line) => Buffer.from(line).subarray(0, partial.length).equals(partial));
+    if (matches.length !== 1) throw new Error(`Cannot safely resume incomplete archive ${path}`);
+    prefix = Buffer.concat([Buffer.from(matches[0]).subarray(partial.length), Buffer.from("\n")]);
+    known.add(matches[0]);
+    pending = pending.filter((line) => line !== matches[0]);
+  }
+  const additions: string[] = [];
+  for (const line of pending) {
+    if (!known.has(line)) {
+      JSON.parse(line);
+      additions.push(line);
+      known.add(line);
+    }
+  }
+  const fd = openSync(path, "a", 0o600);
+  try {
+    const bytes = Buffer.concat([prefix, Buffer.from(additions.map((line) => `${line}\n`).join(""))]);
+    let offset = 0;
+    while (offset < bytes.length) offset += writeSync(fd, bytes, offset, bytes.length - offset);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  const dir = openSync(dirname(path), "r");
+  try { fsyncSync(dir); } finally { closeSync(dir); }
+}
+
+function entryLines(raw: Buffer): string[] {
+  const lines = raw.toString("utf8").split("\n");
+  if (lines.pop() !== "") throw new Error("Cannot archive an incomplete session line");
+  // Live input may contain blank or all-NUL physical lines; these are not session entries.
+  return lines.slice(1).filter((line) => line.trim() && !/^\0+\r?$/u.test(line));
+}
+
+/** Preserve the original records and any earlier archive when manual surgery changes filenames. */
+export function archiveManualSession(sourcePath: string, replacementPath: string, raw: Buffer): void {
+  const previous = archivePath(sourcePath);
+  const prior = existsSync(previous) ? readFileSync(previous, "utf8") : "";
+  if (prior && !prior.endsWith("\n")) throw new Error(`Incomplete archive ${previous}`);
+  appendArchive(archivePath(replacementPath), [...prior.split("\n").filter(Boolean), ...entryLines(raw)]);
+}
+
 const REWRITE_SUFFIX = /(?:\.(?:surgery|restored)-[^.]+)+$/u;
 const MAX_BASE_BYTES = 120;
 
@@ -573,6 +632,9 @@ export function commitInPlace(
   if (!isDeepStrictEqual(originalContext, context(replacement))) {
     fail("replacement would change Pi's current context", "the replacement would change the current context");
   }
+  const keptLines = new Set(entryLines(Buffer.concat([readFileSync(replacementPath), appended])));
+  const cut = entryLines(current).filter((line) => !keptLines.has(line));
+  appendArchive(archivePath(sourcePath), cut);
   if (appended.byteLength > 0) appendFileSync(replacementPath, appended);
   renameSync(replacementPath, sourcePath);
   return appended.byteLength;

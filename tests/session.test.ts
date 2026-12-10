@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 
 import { SessionManager, buildSessionContext } from "@earendil-works/pi-coding-agent";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   buildCompactionCheckpoint,
   buildSlimSession,
@@ -14,9 +14,18 @@ import {
   type SessionEntry,
 } from "../src/session.ts";
 
+const fault = vi.hoisted(() => ({ rename: false }));
+vi.mock("node:fs", async (load) => {
+  const fs = await load<typeof import("node:fs")>();
+  return { ...fs, renameSync: (...args: Parameters<typeof fs.renameSync>) => {
+    if (fault.rename) throw new Error("injected rename failure");
+    return fs.renameSync(...args);
+  } };
+});
 const temporaryDirectories: string[] = [];
 
 afterEach(async () => {
+  fault.rename = false;
   const { rm } = await import("node:fs/promises");
   await Promise.all(temporaryDirectories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
 });
@@ -136,6 +145,30 @@ test.each(["omitted", "present"] as const)("committing with %s tool usage in the
     );
     expect(await readFile(source)).toEqual(original.raw);
   }
+});
+
+test("archive survives a failed replacement and retry without losing original lines", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "pi-archive-"));
+  temporaryDirectories.push(directory);
+  const source = join(directory, "source.jsonl");
+  const replacement = join(directory, "replacement.jsonl");
+  const original = parse();
+  await writeFile(source, original.raw);
+  await writeFile(replacement, serializeSession(buildCompactionCheckpoint(original)));
+  const leaf = original.entries.at(-1)!.id!;
+  fault.rename = true;
+  expect(() => commitInPlace(source, replacement, original, leaf)).toThrow("injected rename failure");
+  const firstArchive = await readFile(join(directory, "source.archive.jsonl"), "utf8");
+  expect(await readFile(source)).toEqual(original.raw);
+  fault.rename = false;
+  commitInPlace(source, replacement, original, leaf);
+  expect(await readFile(join(directory, "source.archive.jsonl"), "utf8")).toBe(firstArchive);
+
+  const live = await readFile(source, "utf8");
+  const all = new Set((firstArchive + live).trimEnd().split("\n"));
+  for (const line of original.raw.toString().trimEnd().split("\n").slice(1)) expect(all.has(line)).toBe(true);
+  const archiveLines = firstArchive.trimEnd().split("\n");
+  expect(new Set(archiveLines).size).toBe(archiveLines.length);
 });
 
 describe("session surgery", () => {

@@ -163,7 +163,7 @@ async function sessionFile(): Promise<string> {
 
 async function leftoverReplacements(sourcePath: string): Promise<string[]> {
   const entries = await readdir(join(sourcePath, ".."));
-  return entries.filter((name) => name.includes("surgery"));
+  return entries.filter((name) => name.includes("surgery") && !name.endsWith(".archive.jsonl"));
 }
 
 interface FakeCommandContext {
@@ -360,6 +360,10 @@ test("keeps the real live manager and appended parents valid across repeated com
   const sessionId = manager.getSessionId();
   handlers.get("session_start")?.({ type: "session_start", reason: "startup" }, live.ctx);
 
+  const seenLines = new Set<string>();
+  const remember = async () => {
+    for (const line of (await readFile(sourcePath, "utf8")).trimEnd().split("\n").slice(1)) seenLines.add(line);
+  };
   for (let round = 1; round <= 5; round += 1) {
     manager.appendMessage({ role: "user", content: "Discarded history. ".repeat(500), timestamp: round });
     const boundary = manager.appendMessage({ role: "user", content: `Keep round ${round}`, timestamp: round });
@@ -372,6 +376,7 @@ test("keeps the real live manager and appended parents valid across repeated com
       // Pi continues before the asynchronous rewrite commits, using the original leaf ID.
       appendedId = manager.appendMessage({ role: "user", content: `During trim ${round}`, timestamp: round });
       expectedContext = manager.buildSessionContext();
+      await remember();
     };
 
     handlers.get("session_compact")?.({ compactionEntry: { id: compactionId } }, live.ctx);
@@ -386,6 +391,8 @@ test("keeps the real live manager and appended parents valid across repeated com
     expect(manager.getSessionFile()).toBe(sourcePath);
     expect(manager.getSessionId()).toBe(sessionId);
     expect((await stat(sourcePath)).size).toBeLessThan(before);
+    const stored = new Set(`${await readFile(sourcePath, "utf8")}${await readFile(sourcePath.replace(/\.jsonl$/, ".archive.jsonl"), "utf8")}`.trimEnd().split("\n"));
+    for (const line of seenLines) expect(stored.has(line)).toBe(true);
 
     // A new append must use the reloaded leaf, not a stale or regenerated ID.
     const afterId = manager.appendMessage({ role: "user", content: `After trim ${round}`, timestamp: round });
@@ -579,6 +586,23 @@ test("runs one trim at a time and serves the newest request", async () => {
   // The stale request was dropped: c2 is not in the session, so no second rewrite was attempted.
   expect(live.reopened).toEqual([sourcePath]);
   expect(await leftoverReplacements(sourcePath)).toEqual([]);
+});
+
+test("manual surgery preserves original and previously archived records beside the new session", async () => {
+  const { commands } = createPi();
+  const sourcePath = await sessionFile();
+  const original = await readFile(sourcePath, "utf8");
+  const prior = JSON.stringify({ type: "message", id: "old", parentId: null, message: { role: "user", content: "older" } });
+  await writeFile(sourcePath.replace(/\.jsonl$/, ".archive.jsonl"), `${prior}\n`);
+  const live = createCommandContext({ sessionFile: sourcePath });
+  live.ctx.hasUI = true;
+  live.ctx.ui.confirm = async () => true;
+  await commands.get("session-surgery")?.("", live.ctx);
+  expect(live.switched).toHaveLength(1);
+  const archive = await readFile(live.switched[0].replace(/\.jsonl$/, ".archive.jsonl"), "utf8");
+  const lines = new Set(archive.trimEnd().split("\n"));
+  expect(lines.has(prior)).toBe(true);
+  for (const line of original.trimEnd().split("\n").slice(1)) expect(lines.has(line)).toBe(true);
 });
 
 test("removes the prepared file when the manual switch is cancelled", async () => {
