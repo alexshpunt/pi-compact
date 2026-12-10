@@ -1,10 +1,10 @@
 # pi-compact
 
-One agent tool: `compact({ summary, fresh? })`.
+The agent tool `compact({ summary, fresh? })` creates a checkpoint. The package also trims invisible session history after compaction and provides the manual `/session-surgery` command, migrated from [pi-session-surgery](https://github.com/alexshpunt/pi-session-surgery).
 
 At a meaningful milestone, the working agent writes a summary of what is needed to continue the current task and calls the tool directly. Pi saves that text as a compaction entry and continues from it, without a separate summarization request. The summary should include the goal, current state, next actions, decisions and important task-specific facts that cannot be recovered; it should leave out generic instructions already available in project files, skills or other infrastructure.
 
-The compaction replaces older conversation context with the supplied summary and retains a recent tail. The tail uses Pi's `compaction.keepRecentTokens` setting, including model-specific overrides, and keeps tool calls with their results. Retention is approximate and may keep less than the configured budget at a safe message boundary. With `fresh: true`, no tail is kept: the next request has the system prompt and the summary only, so the agent can continue with a clean context, for example to review its own work. Session history remains in the session file. The next request receives an extension-authored continuation, not a new human request. An aborted run or a session switch discards pending work.
+The compaction replaces older conversation context with the supplied summary and retains a recent tail. The tail uses Pi's `compaction.keepRecentTokens` setting, including model-specific overrides, and keeps tool calls with their results. Retention is approximate and may keep less than the configured budget at a safe message boundary. With `fresh: true`, no tail is kept: the next request has the system prompt and the summary only, so the agent can continue with a clean context, for example to review its own work. After compaction, invisible older history is removed from the session file as described below. The next request receives an extension-authored continuation, not a new human request. An aborted run or a session switch discards pending work.
 
 The checkpoint runs through Pi's native manual-compaction lifecycle. Other extensions receive `session_before_compact` and can cancel it; successful compactions deliver `session_compact` with the exact new saved entry. Pi awaits those hooks before the task continues. The native progress state and cancellation controls remain active.
 
@@ -13,6 +13,14 @@ The extension uses a reversible adapter around public SDK methods. Native prepar
 The tool pauses Pi's automatic compaction, including overflow recovery, from the tool call until the checkpoint finishes or is cancelled. The pause applies within the current Pi process and does not change saved settings. Pi resumes its configured behavior before the next turn. Unlike native manual compaction, this tool does not check whether the context is large enough. The tool is model-only; call it directly, by itself.
 
 Pi warns the agent when estimated context usage reaches 80%, and again at each further 5% threshold. Each warning reports the current usage and remaining space and asks the agent to compact immediately. Warnings are not shown as user messages. After compaction, thresholds are rearmed; session switches clear the warning state. Usage is an estimate and can be unavailable until the provider reports token usage after compaction.
+
+## Session trimming
+
+After a successful compaction, the extension rewrites the session file in place, removing history hidden by the checkpoint while preserving the model context and extension state. The session keeps its file and ID. Validation or concurrent changes prevent an unsafe rewrite; there is no backup of removed history. Do not write to the same session from multiple Pi processes.
+
+The manual `/session-surgery` command previews a more aggressive rewrite and asks for confirmation. It creates a replacement session without tool history and removes the old file after switching. Removed history cannot be recovered.
+
+Automatic trimming is enabled by default. To disable it, set `{"autoAfterCompaction": false}` in `~/.pi/agent/extensions/session-surgery.json` or, for a trusted project, `<project>/.pi/session-surgery.json`; the project setting takes precedence. Existing pi-session-surgery settings continue to work. Herdr Settings exposes the same setting under Compact. Configuration is read when a session starts. Invalid configuration disables automatic trimming for that session.
 
 ## Install
 

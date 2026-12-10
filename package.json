@@ -11,6 +11,7 @@
   "files": [
     "index.ts",
     "native-compaction.ts",
+    "src",
     "README.md",
     "LICENSE"
   ],
@@ -19,6 +20,10 @@
       "./index.ts"
     ]
   },
+  "herdrSettings": {
+    "contract": 1,
+    "adapter": "./src/settings-adapter.mjs"
+  },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",
     "typebox": "*"
@@ -26,11 +31,14 @@
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "^1.4.0",
     "pi-coding-agent-test": "^0.1.1",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
   },
   "scripts": {
-    "test": "node --test --test-concurrency=1 tests/*.test.mjs",
-    "typecheck": "tsc --noEmit --module NodeNext --moduleResolution NodeNext --target ES2022 --strict --skipLibCheck index.ts tests/fixtures/cancel.ts tests/fixtures/lifecycle.ts tests/fixtures/native-lifecycle.ts"
+    "test": "node --test --test-concurrency=1 tests/*.test.mjs && vitest run tests/*.test.ts",
+    "test:integration": "node --test --test-concurrency=1 tests/*.integration.mjs",
+    "typecheck": "tsc --noEmit --allowImportingTsExtensions --module NodeNext --moduleResolution NodeNext --target ES2022 --strict --skipLibCheck index.ts tests/fixtures/cancel.ts tests/fixtures/lifecycle.ts tests/fixtures/native-lifecycle.ts"
   },
   "engines": {
     "node": ">=22.19.0"
