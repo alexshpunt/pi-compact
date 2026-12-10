@@ -6,11 +6,9 @@ import { CONFIG_DIR_NAME } from "@earendil-works/pi-coding-agent";
 /** User settings for automatic session checkpoint surgery. */
 export interface SessionSurgeryConfig {
   autoAfterCompaction: boolean;
-  contextWarningLevels: number[];
 }
 
-export const DEFAULT_CONTEXT_WARNING_LEVELS = [20, 40, 60, 80, 85, 90, 95];
-const DEFAULT_CONFIG: SessionSurgeryConfig = { autoAfterCompaction: true, contextWarningLevels: DEFAULT_CONTEXT_WARNING_LEVELS };
+const DEFAULT_CONFIG: SessionSurgeryConfig = { autoAfterCompaction: true };
 
 function readConfig(path: string, scope: "global" | "project"): Partial<SessionSurgeryConfig> {
   const name = `${scope} session-surgery.json`;
@@ -36,12 +34,7 @@ function readConfig(path: string, scope: "global" | "project"): Partial<SessionS
   if (config.autoAfterCompaction !== undefined && typeof config.autoAfterCompaction !== "boolean") {
     throw new Error(`${name}: autoAfterCompaction must be true or false`);
   }
-  if (config.contextWarningLevels !== undefined && (!Array.isArray(config.contextWarningLevels) ||
-    !config.contextWarningLevels.every((level, index, levels) =>
-      Number.isInteger(level) && level > 0 && level < 100 && (index === 0 || level > levels[index - 1])))) {
-    throw new Error(`${name}: contextWarningLevels must be an ascending array of distinct whole percentages from 1 to 99`);
-  }
-  return config as Partial<SessionSurgeryConfig>;
+  return config.autoAfterCompaction === undefined ? {} : { autoAfterCompaction: config.autoAfterCompaction as boolean };
 }
 
 /** Load the global setting and an optional trusted-project override. */

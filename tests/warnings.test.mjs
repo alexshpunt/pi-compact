@@ -24,7 +24,7 @@ test("context_usage is callable in a real Pi session", async (t) => {
   assert.match(output, /Last compaction: none in this conversation\./);
 });
 
-test("context warnings cross thresholds once and rearm after compaction", async (t) => {
+test("context reminders are absent before and after compaction", async (t) => {
   const cwd = await mkdtemp(join(tmpdir(), "pi-warning-"));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   await mkdir(join(cwd, ".pi"));
@@ -43,17 +43,6 @@ test("context warnings cross thresholds once and rearm after compaction", async 
   }).run("Read the files and compact.");
   const entries = result.traceEvents.filter((event) => event.type === "session_snapshot").at(-1).branch;
   const warnings = entries.filter((entry) => entry.type === "custom_message" && entry.customType === "context-warning");
-  assert.equal(warnings.length, 3, "one warning per crossed level and one after compaction");
-  const compactionIndex = entries.findIndex((entry) => entry.type === "compaction");
-  assert.equal(entries.slice(0, compactionIndex).filter((entry) => warnings.includes(entry)).length, 2);
-  assert.equal(entries.slice(compactionIndex + 1).filter((entry) => warnings.includes(entry)).length, 1);
-  const numbers = warnings.map((entry) => [...entry.content.matchAll(/(\d+)%/g)].map((match) => Number(match[1])));
-  assert.ok(numbers[0][0] >= 80 && numbers[0][0] < 85);
-  assert.ok(numbers[1][0] >= 90 && numbers[1][0] < 100, "a skipped threshold reports the current level");
-  for (const [used, remaining] of numbers) assert.ok(Math.abs(100 - used - remaining) <= 1);
-  for (const warning of warnings) {
-    assert.ok(result.providerRequests.some((request) => request.messages.some((message) =>
-      (typeof message.content === "string" ? message.content : JSON.stringify(message.content)).includes(warning.content)
-    )), "warning reaches the model");
-  }
+  assert.equal(warnings.length, 0, "no context reminders are added");
+  assert.ok(entries.some((entry) => entry.type === "compaction"), "compaction completed");
 });

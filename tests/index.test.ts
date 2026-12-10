@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -68,6 +69,7 @@ function createPi() {
   const commandsInOrder: string[] = [];
   const sent: Array<{ content: string; options: unknown }> = [];
   const pi = {
+    events: new EventEmitter(),
     on(name: string, handler: EventHandler): void {
       handlers.set(name, handler);
     },

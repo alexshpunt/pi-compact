@@ -25,29 +25,21 @@ async function workspace(): Promise<{ root: string; agentDir: string; cwd: strin
 test("enables checkpoint surgery after compaction by default", async () => {
   const paths = await workspace();
 
-  expect(loadSessionSurgeryConfig(paths.cwd, paths.agentDir, true)).toEqual({ autoAfterCompaction: true, contextWarningLevels: [20, 40, 60, 80, 85, 90, 95] });
+  expect(loadSessionSurgeryConfig(paths.cwd, paths.agentDir, true)).toEqual({ autoAfterCompaction: true });
 });
 
 test("lets a trusted project disable automatic checkpoint surgery", async () => {
   const paths = await workspace();
   await writeFile(join(paths.cwd, ".pi", "session-surgery.json"), '{"autoAfterCompaction":false}\n');
 
-  expect(loadSessionSurgeryConfig(paths.cwd, paths.agentDir, true)).toEqual({ autoAfterCompaction: false, contextWarningLevels: [20, 40, 60, 80, 85, 90, 95] });
-  expect(loadSessionSurgeryConfig(paths.cwd, paths.agentDir, false)).toEqual({ autoAfterCompaction: true, contextWarningLevels: [20, 40, 60, 80, 85, 90, 95] });
+  expect(loadSessionSurgeryConfig(paths.cwd, paths.agentDir, true)).toEqual({ autoAfterCompaction: false });
+  expect(loadSessionSurgeryConfig(paths.cwd, paths.agentDir, false)).toEqual({ autoAfterCompaction: true });
 });
 
-test("inherits levels globally and permits trusted project overrides and disabling", async () => {
-  const paths = await workspace();
-  await writeFile(join(paths.agentDir, "extensions", "session-surgery.json"), JSON.stringify({ contextWarningLevels: [10, 55, 99] }));
-  await writeFile(join(paths.cwd, ".pi", "session-surgery.json"), JSON.stringify({ contextWarningLevels: [] }));
-  expect(loadSessionSurgeryConfig(paths.cwd, paths.agentDir, false).contextWarningLevels).toEqual([10, 55, 99]);
-  expect(loadSessionSurgeryConfig(paths.cwd, paths.agentDir, true).contextWarningLevels).toEqual([]);
-});
-
-test.each([[[0]], [[100]], [[10, 10]], [[50, 20]], [[1.5]], [["20"]], ["20,40"]])("rejects invalid context levels %j", async (levels) => {
+test.each([[[20, 40]], ["invalid"]])("ignores legacy context levels %j without disabling automatic trimming", async (levels) => {
   const paths = await workspace();
   await writeFile(join(paths.agentDir, "extensions", "session-surgery.json"), JSON.stringify({ contextWarningLevels: levels }));
-  expect(() => loadSessionSurgeryConfig(paths.cwd, paths.agentDir, true)).toThrow(/contextWarningLevels/);
+  expect(loadSessionSurgeryConfig(paths.cwd, paths.agentDir, true)).toEqual({ autoAfterCompaction: true });
 });
 
 test("rejects invalid automatic surgery settings instead of guessing", async () => {

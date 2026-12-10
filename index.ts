@@ -1,9 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { estimateTokens, getAgentDir, type ExtensionAPI, type ProjectedSessionEntry } from "@earendil-works/pi-coding-agent";
+import { estimateTokens, type ExtensionAPI, type ProjectedSessionEntry } from "@earendil-works/pi-coding-agent";
 import { createNativeCompactionAdapter } from "./native-compaction.js";
 import { Type } from "typebox";
 import registerSessionSurgery from "./src/index.ts";
-import { loadSessionSurgeryConfig } from "./src/config.ts";
 import { registerSessionResources } from "./src/session-resources.ts";
 import { registerSessionRefusals } from "./src/session-refusals.ts";
 
@@ -45,43 +44,6 @@ export default function compactExtension(pi: ExtensionAPI) {
     pending?.resumeAutoCompaction();
     pending = undefined;
   };
-  let warnedThreshold = 0;
-  let lastCompactionId: string | undefined;
-  let warningLevels: number[] = [];
-
-  pi.on("session_start", (_event, ctx) => {
-    warnedThreshold = 0;
-    lastCompactionId = undefined;
-    try {
-      warningLevels = loadSessionSurgeryConfig(ctx.cwd, getAgentDir(), ctx.isProjectTrusted()).contextWarningLevels;
-    } catch {
-      // Session surgery reports the configuration error at startup.
-      warningLevels = [];
-    }
-  });
-
-  pi.on("turn_end", (event, ctx) => {
-    if (event.outcome !== "completed" || pending !== undefined) return;
-    const compaction = ctx.sessionManager.getBranch().slice().reverse().find((entry) => entry.type === "compaction");
-    if (compaction?.id !== lastCompactionId) {
-      warnedThreshold = 0;
-      lastCompactionId = compaction?.id;
-    }
-    const percent = ctx.getContextUsage()?.percent;
-    if (percent == null || !Number.isFinite(percent)) return;
-    const threshold = Math.max(0, ...warningLevels.filter((level) => level <= percent));
-    if (threshold <= warnedThreshold) return;
-    warnedThreshold = threshold;
-    const remaining = Math.max(0, Math.floor(100 - percent));
-    return {
-      entries: [...event.entries, {
-        type: "custom_message", customType: "context-warning", display: false,
-        content: `Context is ${Math.floor(percent)}% full; approximately ${remaining}% remains.`,
-      }],
-      continue: true,
-    };
-  });
-
   pi.registerTool({
     name: "context_usage",
     label: "Context usage",
@@ -204,7 +166,5 @@ export default function compactExtension(pi: ExtensionAPI) {
     clearPending();
     adapter?.dispose();
     adapter = undefined;
-    warnedThreshold = 0;
-    lastCompactionId = undefined;
   });
 }
