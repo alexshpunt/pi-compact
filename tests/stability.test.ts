@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -58,7 +59,7 @@ async function setup(options: { orphan?: boolean; visibleEdit?: boolean } = {}) 
   const manager = SessionManager.open(path);
   const notifications: Array<{ message: string; level: string }> = [];
   const handlers = new Map<string, (...args: any[]) => any>();
-  register({ on: (name: string, handler: (...args: any[]) => any) => handlers.set(name, handler), registerCommand: () => {} } as unknown as ExtensionAPI);
+  register({ events: new EventEmitter(), on: (name: string, handler: (...args: any[]) => any) => handlers.set(name, handler), registerCommand: () => {} } as unknown as ExtensionAPI);
   const ctx = {
     cwd: directory, isProjectTrusted: () => false, sessionManager: manager,
     ui: { notify: (message: string, level: string) => notifications.push({ message, level }) },
