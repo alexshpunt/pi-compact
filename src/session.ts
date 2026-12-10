@@ -303,7 +303,7 @@ function lastCompactionId(branch: SessionEntry[]): string | undefined {
 }
 
 /** Materialize Pi's latest system checkpoint for runtimes that restore tools only from raw messages. */
-function branchWithSystemCheckpoint(session: ParsedSession, preserve: ReadonlySet<string> = new Set()): SessionEntry[] {
+function branchWithSystemCheckpoint(session: ParsedSession): SessionEntry[] {
   const branch = structuredClone(activeBranch(session));
   let checkpointIndex = -1;
   for (let index = branch.length - 1; index >= 0; index -= 1) {
@@ -339,7 +339,7 @@ function branchWithSystemCheckpoint(session: ParsedSession, preserve: ReadonlySe
   if (boundary < checkpointIndex && isSystem(branch[boundary])) compaction.firstKeptEntryId = checkpoint.id;
   return branch.flatMap((entry, index) => [
     ...(index === boundary ? [checkpoint] : []),
-    ...(index < checkpointIndex && isSystem(entry) && !preserve.has(entry.id!) ? [] : [entry]),
+    ...(index < checkpointIndex && isSystem(entry) ? [] : [entry]),
   ]);
 }
 
@@ -373,8 +373,9 @@ function relinkEntries(header: SessionEntry, retained: RetainedEntry[], original
 const EXTENSION_CHECKPOINT = "pi-compact:checkpoint";
 
 /** Validate an entire declaration before accepting any of its coverage. */
-function checkpointCoverage(branch: SessionEntry[], boundary: number, eligible?: ReadonlySet<string>): Set<string> {
+function checkpointCoverage(branch: SessionEntry[], boundary: number, eligible?: ReadonlySet<string>): { covered: Set<string>; superseded: Set<string> } {
   const covered = new Set<string>();
+  const latestByOwner = new Map<string, number>();
   const positions = new Map(branch.map((entry, index) => [entry.id!, index]));
   for (const [checkpointIndex, checkpoint] of branch.entries()) {
     if (checkpoint.type !== "custom" || checkpoint.customType !== EXTENSION_CHECKPOINT ||
@@ -396,33 +397,21 @@ function checkpointCoverage(branch: SessionEntry[], boundary: number, eligible?:
       return isExtensionRecord(entry) && entry.customType !== EXTENSION_CHECKPOINT && types.has(entry.customType);
     });
     if (!valid) continue;
+    latestByOwner.set(data.owner, checkpointIndex);
     for (const id of data.covers as string[]) {
       if (positions.get(id)! < boundary) covered.add(id);
     }
   }
-  return covered;
-}
-
-/** All other branches and every ancestor they need, without changing their topology. */
-function otherBranchHistory(session: ParsedSession, active: SessionEntry[]): Set<string> {
-  const activeIds = new Set(active.map((entry) => entry.id!));
-  const byId = new Map(session.entries.map((entry) => [entry.id!, entry]));
-  const required = new Set<string>();
-  for (const entry of session.entries) {
-    if (activeIds.has(entry.id!)) continue;
-    let current: SessionEntry | undefined = entry;
-    const path = new Set<string>();
-    while (current && !required.has(current.id!)) {
-      if (path.has(current.id!)) fail("session tree contains a cycle");
-      path.add(current.id!);
-      required.add(current.id!);
-      if (current.parentId === null) break;
-      const parent = byId.get(current.parentId!);
-      if (!parent) fail("another branch has a missing parent", "retained history has a missing parent");
-      current = parent;
-    }
+  // Older declarations may refer to records archived by an earlier trim, so they cannot be
+  // revalidated against the live branch. A newer valid checkpoint replaces their state.
+  const superseded = new Set<string>();
+  for (const [index, entry] of branch.entries()) {
+    if (entry.type !== "custom" || entry.customType !== EXTENSION_CHECKPOINT ||
+        entry.data?.version !== 1 || typeof entry.data.owner !== "string") continue;
+    const latest = latestByOwner.get(entry.data.owner);
+    if (latest !== undefined && index < latest) superseded.add(entry.id!);
   }
-  return required;
+  return { covered, superseded };
 }
 
 /**
@@ -434,9 +423,7 @@ function otherBranchHistory(session: ParsedSession, active: SessionEntry[]): Set
  * state needed to resume. The visible context is copied unchanged.
  */
 export function buildCompactionCheckpoint(session: ParsedSession, eligibleCheckpoints?: ReadonlySet<string>): SlimSession {
-  const originalBranch = activeBranch(session);
-  const required = otherBranchHistory(session, originalBranch);
-  const branch = branchWithSystemCheckpoint(session, required);
+  const branch = branchWithSystemCheckpoint(session);
   let compactionIndex = -1;
   for (let index = branch.length - 1; index >= 0; index -= 1) {
     if (branch[index].type === "compaction") {
@@ -455,19 +442,17 @@ export function buildCompactionCheckpoint(session: ParsedSession, eligibleCheckp
     fail(`compaction ${compaction.id} first kept entry ${String(compaction.firstKeptEntryId)} was not found`, "the compaction boundary is missing");
   }
 
+  const { covered, superseded } = checkpointCoverage(branch, firstKeptIndex, eligibleCheckpoints);
   const visible: Array<{ entry: SessionEntry; index: number }> = branch
     .slice(firstKeptIndex)
     .map((entry, offset) => ({ entry, index: firstKeptIndex + offset }))
-    .filter(({ entry }) => entry.type !== "compaction" || entry.id === compaction.id || required.has(entry.id!));
+    .filter(({ entry }) => (entry.type !== "compaction" || entry.id === compaction.id) && !superseded.has(entry.id!));
   const keptToolCallIds = toolCallIds(visible.map(({ entry }) => entry));
-
-  const covered = checkpointCoverage(branch, firstKeptIndex, eligibleCheckpoints);
   const controls = new Map<string, { index: number; entry: SessionEntry }>();
   const preservedRecords: Array<{ index: number; entry: SessionEntry }> = [];
   for (const [index, entry] of branch.slice(0, firstKeptIndex).entries()) {
-    if (required.has(entry.id!)) {
-      preservedRecords.push({ index, entry: structuredClone(entry) });
-    } else if (entry.type === "model_change") {
+    if (superseded.has(entry.id!)) continue;
+    if (entry.type === "model_change") {
       controls.set("model", { index, entry: structuredClone(entry) });
     } else if (
       entry.type === "message" &&
@@ -505,6 +490,14 @@ export function buildCompactionCheckpoint(session: ParsedSession, eligibleCheckp
     ...visible,
   ];
 
+  // A superseded checkpoint can itself be the first kept entry. Move the boundary to
+  // the next retained entry, preserving the same visible message suffix.
+  if (superseded.has(compaction.firstKeptEntryId)) {
+    const next = ordered.find(({ index }) => index >= firstKeptIndex);
+    if (!next) fail(`compaction ${compaction.id} points to no retained entry`);
+    compaction.firstKeptEntryId = next.entry.id;
+  }
+
   // Entries appended during the rewrite still refer to the original IDs.
   const retained: RetainedEntry[] = ordered.map(({ entry, index }) => {
     const originalId = entry.id!;
@@ -514,28 +507,6 @@ export function buildCompactionCheckpoint(session: ParsedSession, eligibleCheckp
 
   const result = relinkEntries(session.header, retained, session.entries.length);
   result.headerLine = session.raw.subarray(0, session.raw.indexOf(0x0a)).toString("utf8");
-  if (required.size === 0) return result;
-
-  const originals = new Map(session.entries.map((entry, index) => [entry.id!, { entry, index }]));
-  const activeIds = new Set(originalBranch.map((entry) => entry.id!));
-  // Shared ancestors must remain identical: otherwise replaying another branch changes its state.
-  for (const entry of result.entries) {
-    if (required.has(entry.id!) && !isDeepStrictEqual(entry, originals.get(entry.id!)?.entry)) {
-      fail("cannot preserve another branch's shared history", "another branch's history cannot be preserved safely");
-    }
-  }
-  const ranked = result.entries.map((entry, index) => {
-    const original = originals.get(entry.id!);
-    if (original) return { entry, rank: original.index * 2 };
-    const next = result.entries.slice(index + 1).map((candidate) => originals.get(candidate.id!)).find(Boolean);
-    return { entry, rank: (next?.index ?? session.entries.length) * 2 - 1 };
-  });
-  for (const entry of session.entries) {
-    if (!activeIds.has(entry.id!)) ranked.push({ entry: structuredClone(entry), rank: originals.get(entry.id!)!.index * 2 });
-  }
-  ranked.sort((a, b) => a.rank - b.rank);
-  result.entries = ranked.map(({ entry }) => entry);
-  result.keptCount = result.entries.length;
   return result;
 }
 
@@ -696,6 +667,12 @@ export function commitInPlace(
   }
   const original = parseSessionRecords(current, sourcePath, true);
   if ((original.entries.at(-1)?.id ?? null) !== expectedLeaf) throw new SessionChangedError(sourcePath);
+  // A branch switch can leave model context unchanged while changing extension state.
+  // Only carry appended entries when they continue the branch used for the rewrite.
+  const snapshotLeaf = snapshot.entries.at(-1)?.id;
+  if (snapshotLeaf && !activeBranch(original).some((entry) => entry.id === snapshotLeaf)) {
+    throw new SessionChangedError(sourcePath);
+  }
 
   const appended = current.subarray(snapshot.raw.byteLength);
   const replacement = parseSession(Buffer.concat([readFileSync(replacementPath), appended]), replacementPath);

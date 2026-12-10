@@ -22,7 +22,7 @@ With Pi Agent IDE enabled, `read` and `search` can inspect the current session a
 
 ## Session trimming
 
-After a successful compaction, the extension rewrites the session file in place, removing history hidden by the checkpoint while preserving the model context and extension state. The session keeps its file and ID. Validation or concurrent changes prevent an unsafe rewrite. Original removed or changed entries are appended, unchanged, to `X.archive.jsonl` beside session `X.jsonl` before replacement. Do not write to the same session from multiple Pi processes.
+After a successful compaction, the extension rewrites the session file in place, removing history hidden by the checkpoint while preserving the active branch's model context and extension state. The session keeps its file and ID. Only the active continuation remains live; other branches and their exclusive ancestors move to the archive. `/tree` and `/fork` cannot reach archived branches until a separate restore exists. Validation or concurrent changes prevent an unsafe rewrite. Original removed or changed entries are appended, unchanged, to `X.archive.jsonl` beside session `X.jsonl` before replacement. Do not write to the same session from multiple Pi processes.
 
 ### Extension checkpoints
 
@@ -42,7 +42,7 @@ Version 1 checkpoint data has this shape:
 
 The extension is responsible for serializing complete state and for restoring it on session start or tree changes: load its checkpoint on the relevant branch, then replay later records. `covers` must list only its own `custom` or `custom_message` records on the checkpoint's active branch that precede the checkpoint. A checkpoint is a promise that its state replaces every listed record for **all** consumers of those records. Do not opt in if another extension still needs those raw records. Compute `covers` from the current branch each time; records removed by an earlier trim no longer exist. The checkpoint may include state gathered from all branches, but only active-branch records can be covered.
 
-Pi-compact validates the complete declaration before using any coverage. It retains records in the visible model tail, records shared with another branch, and all other branches and their ancestors. Unknown versions, malformed declarations, absent IDs, foreign types and records after the checkpoint grant no coverage. Checkpoint entries themselves are retained. Extensions with no valid checkpoint keep their state records under the existing retention policy. The archive retains original lines even for entries rewritten only to reconnect the tree. Trim can be refused if a branch's history cannot be preserved safely.
+Pi-compact validates the complete declaration before using any coverage. It retains records in the visible model tail. Covered active-branch records can be removed even when an archived branch shares them. Unknown versions, malformed declarations, absent IDs, foreign types and records after the checkpoint grant no coverage. An owner's latest valid v1 checkpoint on the active branch supersedes its earlier checkpoints, which move to the archive. Extensions with no valid checkpoint keep their state records under the existing retention policy. The archive retains original lines even for entries rewritten only to reconnect the tree.
 
 A minimal synchronous handler looks like this (replace `snapshotState` with the extension's own state reconstruction):
 

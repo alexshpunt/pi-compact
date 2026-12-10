@@ -94,25 +94,35 @@ async function resume(cwd, sessionFile) {
   return result.data;
 }
 
-test("repeated compactions preserve another extension and a side branch, archive originals and resume checkpoint state", async (t) => {
+test("three compactions archive side branches and superseded checkpoints, then restore each owner on resume", async (t) => {
   const cwd = await workspace(t);
-  const result = await runPi(cwd, 2);
+  const result = await runPi(cwd, 3);
   assert.equal(result.exitCode, 0);
   const observations = jsonLines(await readFile(join(cwd, "checkpoint-observations.jsonl"), "utf8"));
   const checkpoints = observations.filter((item) => item.event === "checkpoint");
-  assert.equal(checkpoints.length, 2);
+  assert.equal(checkpoints.length, 3);
   assert.ok(checkpoints.every((item) => item.covered > 0));
-  assert.equal(checkpoints.at(-1).count, 2);
-  const { entries } = await verifyArchive(cwd);
+  assert.equal(checkpoints.at(-1).count, 3);
+  assert.equal(checkpoints.at(-1).secondCount, 3);
+  const { entries, archive } = await verifyArchive(cwd);
   assert.ok(entries.some((entry) => entry.customType === "unrelated-state" && entry.data?.marker === "unrelated-must-survive"));
-  const side = entries.find((entry) => entry.customType === "other-branch-state");
-  assert.equal(side?.data?.marker, "off-branch-must-survive");
-  assert.ok(entries.some((entry) => entry.id === side.parentId), "side branch retains its parent");
+  assert.ok(!entries.some((entry) => entry.customType === "other-branch-state"));
+  const archived = jsonLines(archive);
+  assert.ok(archived.some((entry) => entry.customType === "other-branch-state" && entry.data?.marker === "off-branch-must-survive"));
   assert.equal(entries.filter((entry) => entry.customType === "herdr-replica").length, 0);
+  for (const owner of ["test-owner", "second-owner"]) {
+    const liveCheckpoints = entries.filter((entry) => entry.customType === "pi-compact:checkpoint" && entry.data?.owner === owner);
+    const oldCheckpoints = archived.filter((entry) => entry.customType === "pi-compact:checkpoint" && entry.data?.owner === owner);
+    assert.equal(liveCheckpoints.length, 1, `${owner} keeps only its latest checkpoint`);
+    assert.equal(liveCheckpoints[0].data.state.count, 3);
+    assert.equal(oldCheckpoints.length, 2, `${owner}'s earlier checkpoints are archived`);
+    assert.deepEqual(oldCheckpoints.map((entry) => entry.data.state.count), [1, 2]);
+  }
   const state = await resume(cwd, join(cwd, "checkpoint-final.jsonl"));
   assert.equal(state.sessionId, observations[0].sessionId);
   const resumed = jsonLines(await readFile(join(cwd, "checkpoint-observations.jsonl"), "utf8")).filter((item) => item.event === "startup");
-  assert.equal(resumed.at(-1).restored, 2, "participant restored its state in the new Pi process");
+  assert.equal(resumed.at(-1).restored, 3, "first participant restored its state in the new Pi process");
+  assert.equal(resumed.at(-1).secondRestored, 3, "second participant restored its state in the new Pi process");
 });
 
 test("a real session copy shrinks with a participant and resumes", { skip: !process.env.PI_COMPACT_LARGE_SESSION }, async (t) => {

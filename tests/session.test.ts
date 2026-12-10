@@ -12,6 +12,7 @@ import {
   readSessionPrefix,
   replacementSessionPath,
   serializeSession,
+  SessionChangedError,
   type SessionEntry,
 } from "../src/session.ts";
 
@@ -172,6 +173,62 @@ test("archive survives a failed replacement and retry without losing original li
   expect(new Set(archiveLines).size).toBe(archiveLines.length);
 });
 
+test("rejects a branch switch while a replacement is being prepared", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "pi-trim-switch-"));
+  temporaryDirectories.push(directory);
+  const source = join(directory, "source.jsonl");
+  const replacement = join(directory, "replacement.jsonl");
+  const entries = fixtureEntries();
+  entries.push({ type: "custom", id: "old-leaf", parentId: "r3", customType: "state", data: 1 });
+  await writeFile(source, fixtureText(entries));
+  const snapshot = await readSessionPrefix(source);
+  await writeFile(replacement, serializeSession(buildCompactionCheckpoint(snapshot)));
+  entries.push({ type: "custom", id: "new-leaf", parentId: "r3", customType: "state", data: 2 });
+  const switched = fixtureText(entries);
+  await writeFile(source, switched);
+
+  expect(() => commitInPlace(source, replacement, snapshot, "new-leaf")).toThrow(SessionChangedError);
+  expect(await readFile(source, "utf8")).toBe(switched);
+});
+
+test("archives abandoned branches on both sides of the boundary without changing active context", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "pi-archive-branches-"));
+  temporaryDirectories.push(directory);
+  const source = join(directory, "source.jsonl");
+  const replacement = join(directory, "replacement.jsonl");
+  const entries = fixtureEntries();
+  const before: SessionEntry = { type: "message", id: "off-before", parentId: "u1", timestamp: "2026-01-01T00:00:02.500Z", message: { role: "user", content: "abandoned before boundary", timestamp: 5 } };
+  const after: SessionEntry = { type: "message", id: "off-after", parentId: "c2", timestamp: "2026-01-01T00:00:09.500Z", message: { role: "user", content: "abandoned after boundary", timestamp: 6 } };
+  const beforeChild: SessionEntry = { ...before, id: "off-before-child", parentId: "off-before" };
+  const afterChild: SessionEntry = { ...after, id: "off-after-child", parentId: "off-after" };
+  entries.splice(entries.findIndex((entry) => entry.id === "a1"), 0, before, beforeChild);
+  entries.splice(entries.findIndex((entry) => entry.id === "u3"), 0, after, afterChild);
+  const lines = fixtureText(entries).trimEnd().split("\n");
+  // Non-canonical whitespace makes a parsed-and-reserialized archive fail this check.
+  const beforeIndex = entries.findIndex((entry) => entry.id === before.id);
+  lines[beforeIndex] = `  ${lines[beforeIndex]}  `;
+  const raw = `${lines.join("\n")}\n`;
+  await writeFile(source, raw);
+  const original = await readSessionPrefix(source);
+  const context = SessionManager.open(source).buildSessionContext();
+  await writeFile(replacement, serializeSession(buildCompactionCheckpoint(original)));
+  commitInPlace(source, replacement, original, "r3");
+
+  const live = await readFile(source, "utf8");
+  const archive = await readFile(join(directory, "source.archive.jsonl"), "utf8");
+  const liveEntries = parseSession(Buffer.from(live), source).entries;
+  for (const id of ["off-before", "off-before-child", "off-after", "off-after-child"]) {
+    expect(liveEntries.map((entry) => entry.id)).not.toContain(id);
+  }
+  expect(SessionManager.open(source).buildSessionContext()).toEqual(context);
+  const liveLines = new Set(live.trimEnd().split("\n").slice(1));
+  const archiveLines = new Set(archive.slice(0, -1).split("\n"));
+  for (const line of lines.slice(1)) {
+    if (!liveLines.has(line)) expect(archiveLines.has(line)).toBe(true);
+  }
+  expect(archiveLines.has(lines[beforeIndex])).toBe(true);
+  expect(archiveLines.has(lines[entries.findIndex((entry) => entry.id === after.id)])).toBe(true);
+});
 test("rejects invalid UTF-8 rather than rewriting the original bytes", () => {
   const raw = Buffer.concat([Buffer.from(fixtureText().slice(0, -1)), Buffer.from([0xff, 0x0a])]);
   expect(() => parseSession(raw, "invalid.jsonl")).toThrow("not valid UTF-8");
