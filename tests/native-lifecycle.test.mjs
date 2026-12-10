@@ -29,6 +29,9 @@ async function run(t, name, conversation, mode = "observe", settings = configure
   const cwd = await mkdtemp(join(tmpdir(), "pi-compact-native-lifecycle-"));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   await mkdir(join(cwd, ".pi"));
+  // These compaction lifecycle checks inspect historical records; exercise trimming separately.
+  await mkdir(join(cwd, "agent", "extensions"), { recursive: true });
+  await writeFile(join(cwd, "agent", "extensions", "session-surgery.json"), JSON.stringify({ autoAfterCompaction: false }));
   await writeFile(join(cwd, ".pi/settings.json"), JSON.stringify({ compaction: settings }));
   await writeFile(join(cwd, "history.txt"), `${historyMarker}\n`.repeat(500));
   const result = await new PiIntegrationTest({
