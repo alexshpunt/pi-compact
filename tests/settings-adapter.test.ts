@@ -60,6 +60,8 @@ describe("Session Surgery settings adapter", () => {
   test("publishes the one option the extension reads, with the default config.ts resolves", async () => {
     const { ctx, agentDir, projectRoot } = await rig();
     const schema = adapter.schema(ctx);
+    expect(schema.extension.id).toBe("pi-compact");
+    expect(schema.sections[0].rows[0].reload).toBe("reload");
     const rows = schema.sections.flatMap((section: { rows: unknown[] }) => section.rows) as Array<{ id: string; default: unknown; scopes: string[] }>;
     expect(rows.map((row) => row.id)).toEqual(["autoAfterCompaction"]);
     expect(rows[0]?.scopes).toEqual(["global", "project"]);

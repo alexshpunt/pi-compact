@@ -4,16 +4,16 @@
 //   global   <agent dir>/extensions/session-surgery.json
 //   project  <project>/.pi/session-surgery.json   (read by the extension only when the project is trusted)
 //
-// The project value wins over the global one, per key. `autoAfterCompaction` is read again at every compaction, so a
-// change applies from the next one without a reload. `config.ts` throws on a value it does not accept and the
+// The project value wins over the global one, per key. `autoAfterCompaction` is read on session start;
+// changes apply after reload or in a new session. `config.ts` throws on a value it does not accept and the
 // extension then skips automatic surgery for the session, so this adapter refuses to edit such a file and says why.
 import path from "node:path";
 
 const SCOPES = ["global", "project"];
 
 const ROWS = [
-  { id: "autoAfterCompaction", label: "Rebuild the session after compaction", type: "boolean", default: true, scopes: SCOPES, reload: "live",
-    description: "After Pi compacts a session, remove tool calls and results from the saved file so long sessions stay small.",
+  { id: "autoAfterCompaction", label: "Rebuild the session after compaction", type: "boolean", default: true, scopes: SCOPES, reload: "reload",
+    description: "After Pi compacts a session, remove invisible older history from the saved file so long sessions stay small.",
     valid: value => typeof value === "boolean" },
 ];
 
