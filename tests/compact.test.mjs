@@ -19,6 +19,9 @@ async function run(t, name, conversation, { settings = {}, extensions = [] } = {
   const cwd = await mkdtemp(join(tmpdir(), "pi-compact-test-"));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   await mkdir(join(cwd, ".pi"));
+  // These compaction lifecycle checks inspect historical records; exercise trimming separately.
+  await mkdir(join(cwd, "agent", "extensions"), { recursive: true });
+  await writeFile(join(cwd, "agent", "extensions", "session-surgery.json"), JSON.stringify({ autoAfterCompaction: false }));
   await writeFile(join(cwd, ".pi/settings.json"), JSON.stringify({
     compaction: { enabled: false, keepRecentTokens: 1500, ...settings },
   }));
