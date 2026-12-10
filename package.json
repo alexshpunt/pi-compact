@@ -28,6 +28,9 @@
     "@earendil-works/pi-coding-agent": "*",
     "typebox": "*"
   },
+  "dependencies": {
+    "pi-agent-ide": "^1.1.0"
+  },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "^1.4.0",
     "pi-coding-agent-test": "^0.1.1",
@@ -38,7 +41,7 @@
   "scripts": {
     "test": "node --test --test-concurrency=1 tests/*.test.mjs && vitest run tests/*.test.ts",
     "test:integration": "node --test --test-concurrency=1 tests/*.integration.mjs",
-    "typecheck": "tsc --noEmit --allowImportingTsExtensions --module NodeNext --moduleResolution NodeNext --target ES2022 --strict --skipLibCheck index.ts tests/fixtures/cancel.ts tests/fixtures/lifecycle.ts tests/fixtures/native-lifecycle.ts"
+    "typecheck": "tsc --noEmit --allowImportingTsExtensions --module NodeNext --moduleResolution NodeNext --target ES2023 --strict --skipLibCheck index.ts tests/fixtures/cancel.ts tests/fixtures/lifecycle.ts tests/fixtures/native-lifecycle.ts"
   },
   "engines": {
     "node": ">=22.19.0"

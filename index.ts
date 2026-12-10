@@ -4,6 +4,8 @@ import { createNativeCompactionAdapter } from "./native-compaction.js";
 import { Type } from "typebox";
 import registerSessionSurgery from "./src/index.ts";
 import { loadSessionSurgeryConfig } from "./src/config.ts";
+import { registerSessionResources } from "./src/session-resources.ts";
+import { registerSessionRefusals } from "./src/session-refusals.ts";
 
 function firstKeptEntryId(entries: ProjectedSessionEntry[], persistedIds: Set<string>, keepRecentTokens: number): string | null {
   // Only select persisted, visible message boundaries, never a tool result.
@@ -30,6 +32,8 @@ function firstKeptEntryId(entries: ProjectedSessionEntry[], persistedIds: Set<st
 
 export default function compactExtension(pi: ExtensionAPI) {
   registerSessionSurgery(pi);
+  registerSessionResources(pi);
+  void registerSessionRefusals(pi);
   let adapter: ReturnType<typeof createNativeCompactionAdapter> | undefined;
   let pending: {
     summary: string; fresh: boolean; sessionId: string; instructions: string;
