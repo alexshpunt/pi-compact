@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -9,6 +9,7 @@ function setup() {
   const handlers = new Map<string, Array<(...args: any[]) => any>>();
   const tools = new Map<string, any>();
   const pi = {
+    events: { on: () => () => {}, emit: () => {} },
     on(name: string, handler: (...args: any[]) => any) {
       handlers.set(name, [...(handlers.get(name) ?? []), handler]);
     },
@@ -18,6 +19,19 @@ function setup() {
   register(pi);
   return { handlers, tools };
 }
+
+test("compact exposes the approved guidance", async () => {
+  const { tools } = setup();
+  const tool = tools.get("compact");
+  const baseline = JSON.parse(await readFile(new URL("./fixtures/compact-guidance.json", import.meta.url), "utf8"));
+  expect({
+    description: tool.description,
+    promptSnippet: tool.promptSnippet,
+    promptGuidelines: tool.promptGuidelines,
+    summary: tool.parameters.properties.summary.description,
+    fresh: tool.parameters.properties.fresh.description,
+  }).toEqual(baseline);
+});
 
 test("context_usage reports the approved known and unknown results", async () => {
   const { tools } = setup();
