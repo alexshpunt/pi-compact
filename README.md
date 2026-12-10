@@ -12,7 +12,7 @@ The extension uses a reversible adapter around public SDK methods. Native prepar
 
 The tool pauses Pi's automatic compaction, including overflow recovery, from the tool call until the checkpoint finishes or is cancelled. The pause applies within the current Pi process and does not change saved settings. Pi resumes its configured behavior before the next turn. Unlike native manual compaction, this tool does not check whether the context is large enough. The tool is model-only; call it directly, by itself.
 
-The agent receives a one-line notice as estimated context usage crosses 20, 40, 60, 80, 85, 90 and 95% by default. Warnings are not shown as user messages. After compaction, levels are rearmed. Usage is an estimate and can be unavailable until the provider reports token usage after compaction.
+Context usage reminders are provided by pi-meta-harness.
 
 The model-only `context_usage` tool reports estimated tokens, window size, remaining capacity and the last compaction with the number of messages since it. When usage is unavailable, the result says so.
 
@@ -65,16 +65,15 @@ The protocol does not authenticate ownership: extensions run with the same proce
 
 The manual `/session-surgery` command previews a more aggressive rewrite and asks for confirmation. It creates a replacement session without tool history and removes the old file after switching. Its `X.archive.jsonl` contains the original entries and any earlier archived history.
 
-Automatic trimming is enabled by default. Configure it and context notice levels in `~/.pi/agent/extensions/session-surgery.json` or, for a trusted project, `<project>/.pi/session-surgery.json`; project settings take precedence. Existing pi-session-surgery settings continue to work. Herdr Settings exposes both settings under Compact. Configuration is read when a session starts.
+Automatic trimming is enabled by default. Configure it in `~/.pi/agent/extensions/session-surgery.json` or, for a trusted project, `<project>/.pi/session-surgery.json`; project settings take precedence. Existing pi-session-surgery settings continue to work. Herdr Settings exposes this setting under Compact. Configuration is read when a session starts.
 
 ```json
 {
-  "autoAfterCompaction": false,
-  "contextWarningLevels": [20, 50, 80, 95]
+  "autoAfterCompaction": false
 }
 ```
 
-Levels must be distinct whole percentages from 1 to 99 in ascending order. An empty array disables notices. Invalid configuration disables automatic trimming for that session.
+Invalid configuration disables automatic trimming for that session.
 
 ## Install
 

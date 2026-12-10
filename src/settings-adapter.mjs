@@ -10,18 +10,10 @@
 import path from "node:path";
 
 const SCOPES = ["global", "project"];
-const validLevels = value => Array.isArray(value) && value.every((level, index) =>
-  Number.isInteger(level) && level > 0 && level < 100 && (index === 0 || level > value[index - 1]));
-const parseLevels = value => Array.isArray(value) && value.every(level => typeof level === "string" && /^[1-9]\d?$/.test(level))
-  ? value.map(Number) : null;
-
 const ROWS = [
   { id: "autoAfterCompaction", label: "Rebuild the session after compaction", type: "boolean", default: true, scopes: SCOPES, reload: "reload",
     description: "After Pi compacts a session, remove invisible older history from the saved file so long sessions stay small.",
     valid: value => typeof value === "boolean" },
-  { id: "contextWarningLevels", label: "Context warning levels", type: "list", separator: "comma", default: ["20", "40", "60", "80", "85", "90", "95"], scopes: SCOPES, reload: "reload",
-    description: "Whole percentages in ascending order from 1 to 99. Leave empty to turn off notices.",
-    valid: validLevels, encode: value => value.map(String), decode: parseLevels },
 ];
 
 const schema = {
@@ -62,7 +54,7 @@ export const adapter = {
   async set(ctx, { rowId, scope, value, expectedRevision }) {
     const row = ROWS.find(candidate => candidate.id === rowId);
     const stored = row.decode ? row.decode(value) : value;
-    if (!row.valid(stored)) throw new ctx.SettingsError("INVALID_VALUE", `Invalid value for ${rowId}.`, { rowId, reason: rowId === "contextWarningLevels" ? "Use distinct whole percentages from 1 to 99 in ascending order." : "rejected by Session Surgery" });
+    if (!row.valid(stored)) throw new ctx.SettingsError("INVALID_VALUE", `Invalid value for ${rowId}.`, { rowId, reason: "rejected by Session Surgery" });
     const { revision } = await store(ctx, scope).update(expectedRevision, object => { checkStored(ctx, object); object[rowId] = stored; });
     return { revision };
   },
