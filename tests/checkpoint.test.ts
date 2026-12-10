@@ -36,7 +36,7 @@ describe("extension checkpoints", () => {
     parsed.entries[1].customType = "owned";
     parsed.entries.splice(2, 0, { type: "custom", id: "off", parentId: "a", customType: "owned", data: 4 });
     expect(ids(parsed)).toContain("b");
-    expect(ids(parsed)).toContain("off");
+    expect(ids(parsed)).not.toContain("off");
   });
   test("does not remove records inside the model-visible tail", () => {
     const parsed = session({ ...valid, covers: ["a", "visible"] }, [
@@ -54,11 +54,45 @@ describe("extension checkpoints", () => {
     expect(buildCompactionCheckpoint(parsed, new Set()).entries.map((entry) => entry.id)).toContain("a");
     expect(buildCompactionCheckpoint(parsed, new Set(["checkpoint"])).entries.map((entry) => entry.id)).not.toContain("a");
   });
-  test("retains other branches and their shared ancestors", () => {
+  test("supersedes an older checkpoint even when its covered records have already been archived", () => {
+    const parsed = session({ ...valid, covers: ["previously-archived"] }, [
+      { type: "custom", id: "new", parentId: "checkpoint", customType: "pi-compact:checkpoint", data: { ...valid, covers: [] } },
+    ]);
+    expect(ids(parsed)).not.toContain("checkpoint");
+    expect(ids(parsed)).toContain("new");
+  });
+  test("does not supersede an earlier checkpoint with an invalid declaration", () => {
+    const parsed = session(valid, [
+      { type: "custom", id: "invalid", parentId: "checkpoint", customType: "pi-compact:checkpoint", data: { ...valid, covers: ["absent"] } },
+    ]);
+    expect(ids(parsed)).toContain("checkpoint");
+  });
+  test("preserves checkpoints of unknown versions", () => {
+    const parsed = session({ ...valid, version: 2 }, [
+      { type: "custom", id: "new", parentId: "checkpoint", customType: "pi-compact:checkpoint", data: { ...valid, covers: [] } },
+    ]);
+    expect(ids(parsed)).toContain("checkpoint");
+  });
+  test("remaps a compaction boundary that is a superseded checkpoint", () => {
+    const parsed = session(valid, [
+      { type: "custom", id: "new", parentId: "compact", customType: "pi-compact:checkpoint", data: { ...valid, covers: [] } },
+    ]);
+    const [old] = parsed.entries.splice(4, 1);
+    const compact = parsed.entries[3];
+    old.parentId = "boundary";
+    compact.parentId = old.id;
+    compact.firstKeptEntryId = old.id;
+    parsed.entries.splice(3, 0, old);
+    const result = buildCompactionCheckpoint(parsed);
+    expect(result.entries.map((entry) => entry.id)).not.toContain("checkpoint");
+    expect(result.entries.find((entry) => entry.id === "compact")?.firstKeptEntryId).toBe("compact");
+  });
+  test("covers active records shared with an archived branch", () => {
     const parsed = session(valid);
     parsed.entries.splice(2, 0, { type: "custom", id: "off", parentId: "a", customType: "owned", data: "other branch" });
     const result = buildCompactionCheckpoint(parsed);
-    expect(result.entries.find((entry) => entry.id === "a")).toEqual(parsed.entries.find((entry) => entry.id === "a"));
-    expect(result.entries.find((entry) => entry.id === "off")).toEqual(parsed.entries.find((entry) => entry.id === "off"));
+    expect(result.entries.map((entry) => entry.id)).not.toContain("a");
+    expect(result.entries.map((entry) => entry.id)).not.toContain("off");
+    expect(result.entries.map((entry) => entry.id)).toContain("checkpoint");
   });
 });

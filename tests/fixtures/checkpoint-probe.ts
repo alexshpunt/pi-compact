@@ -5,6 +5,7 @@ import register from "../../index.ts";
 
 const CHECKPOINT = "pi-compact:checkpoint";
 const OWNED = "herdr-replica";
+const SECOND_OWNED = "second-owner-record";
 const UNRELATED = "unrelated-state";
 
 /** A tiny participant: checkpoint the count and IDs, not the delivered message payload. */
@@ -16,10 +17,10 @@ export default function checkpointProbe(pi: ExtensionAPI): void {
   const log = (ctx: ExtensionContext, event: string, extra: object = {}) =>
     appendFileSync(join(ctx.cwd, "checkpoint-observations.jsonl"), JSON.stringify({ event, ...extra }) + "\n");
 
-  function restored(ctx: ExtensionContext): number {
+  function restored(ctx: ExtensionContext, owner = "test-owner"): number {
     const branch = ctx.sessionManager.getBranch();
     const checkpoint = branch.findLast((entry) => entry.type === "custom" && entry.customType === CHECKPOINT &&
-      (entry.data as { owner?: string } | undefined)?.owner === "test-owner");
+      (entry.data as { owner?: string } | undefined)?.owner === owner);
     const state = checkpoint?.type === "custom" ? (checkpoint.data as { state?: { count?: unknown } } | undefined)?.state : undefined;
     return typeof state?.count === "number" ? state.count : 0;
   }
@@ -28,7 +29,7 @@ export default function checkpointProbe(pi: ExtensionAPI): void {
     const copy = process.env.PI_CHECKPOINT_SESSION_COPY;
     if (copy) (ctx.sessionManager as SessionManager).setSessionFile(copy);
     current = ctx;
-    log(ctx, "startup", { sessionId: ctx.sessionManager.getSessionId(), restored: restored(ctx), file: ctx.sessionManager.getSessionFile() });
+    log(ctx, "startup", { sessionId: ctx.sessionManager.getSessionId(), restored: restored(ctx), secondRestored: restored(ctx, "second-owner"), file: ctx.sessionManager.getSessionFile() });
   });
 
   pi.on("before_agent_start", (_event, ctx) => {
@@ -43,6 +44,7 @@ export default function checkpointProbe(pi: ExtensionAPI): void {
       branchCreated = true;
     }
     pi.appendEntry(OWNED, { payload: "old-report-payload-".repeat(800), serial: rounds });
+    pi.appendEntry(SECOND_OWNED, { serial: rounds });
   });
 
   pi.events.on("pi-compact:prepare-checkpoints", (value: unknown) => {
@@ -64,7 +66,14 @@ export default function checkpointProbe(pi: ExtensionAPI): void {
     );
     const state = { count: restored(ctx) + covered.length };
     pi.appendEntry(CHECKPOINT, { version: 1, owner: "test-owner", types, covers: covered.map((entry) => entry.id), state });
-    log(ctx, "checkpoint", { covered: covered.length, count: state.count, branchCreated });
+    const secondCovered = branch.slice(0, boundary).filter((entry) =>
+      entry.type === "custom" && entry.customType === SECOND_OWNED,
+    );
+    const secondCount = restored(ctx, "second-owner") + secondCovered.length;
+    if (!process.env.PI_CHECKPOINT_SESSION_COPY) {
+      pi.appendEntry(CHECKPOINT, { version: 1, owner: "second-owner", types: [SECOND_OWNED], covers: secondCovered.map((entry) => entry.id), state: { count: secondCount } });
+    }
+    log(ctx, "checkpoint", { covered: covered.length, count: state.count, secondCount, branchCreated });
   });
 
   pi.on("session_compact", (_event, ctx) => {
