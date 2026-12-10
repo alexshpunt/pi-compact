@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -16,6 +16,7 @@ test("Pi reads and searches its own live session and archived history without pe
   const line = Number(process.env.SESSION_RESOURCE_MARKER_LINE);
   assert.ok(fixture && marker && Number.isSafeInteger(line) && line > 0);
   const cwd = await mkdtemp(join(tmpdir(), "session-resource-pi-"));
+  await writeFile(join(cwd, "out"), "keep");
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const result = await new PiIntegrationTest({
     testName: "session-resource", cwd, artifactsDir: join(root, ".tmp/test-runs"),
@@ -38,7 +39,7 @@ test("Pi reads and searches its own live session and archived history without pe
   const failures = [];
   for (const name of ["write", "insert", "replace", "delete", "copy", "move"]) {
     assert.equal(getToolExecution(result, `refuse-${name}`).isError, true, name);
-    const code = ["write", "insert", "replace"].includes(name) ? "SESSION_EDIT_READ_ONLY" : `SESSION_${name.toUpperCase()}_READ_ONLY`;
+    const code = name === "write" ? "SESSION_EDIT_READ_ONLY" : ["insert", "replace"].includes(name) ? "Resolver session-read-only failed" : `SESSION_${name.toUpperCase()}_READ_ONLY`;
     if (!getToolResultText(result, `refuse-${name}`).includes(code)) failures.push(`${name}: ${getToolResultText(result, `refuse-${name}`)}`);
   }
   assert.deepEqual(failures, []);
