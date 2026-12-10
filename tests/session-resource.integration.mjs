@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -11,16 +11,17 @@ const probe = fileURLToPath(new URL("./fixtures/session-resource-probe.ts", impo
 const call = (id, name, args) => assistantMessage([toolCall({ id, name, arguments: args })], { stopReason: "toolUse" });
 
 test("Pi reads and searches its own live session and archived history without permitting mutations", async (t) => {
-  const fixture = process.env.SESSION_RESOURCE_ARCHIVE_FIXTURE;
-  const marker = process.env.SESSION_RESOURCE_MARKER;
-  const line = Number(process.env.SESSION_RESOURCE_MARKER_LINE);
-  assert.ok(fixture && marker && Number.isSafeInteger(line) && line > 0);
   const cwd = await mkdtemp(join(tmpdir(), "session-resource-pi-"));
-  await writeFile(join(cwd, "out"), "keep");
   t.after(() => rm(cwd, { recursive: true, force: true }));
+  const fixture = process.env.SESSION_RESOURCE_ARCHIVE_FIXTURE ?? join(cwd, "archive-fixture.jsonl");
+  const marker = process.env.SESSION_RESOURCE_MARKER ?? "session-probe-2541";
+  const line = Number(process.env.SESSION_RESOURCE_MARKER_LINE ?? 1);
+  assert.ok(Number.isSafeInteger(line) && line > 0);
+  if (!process.env.SESSION_RESOURCE_ARCHIVE_FIXTURE) await writeFile(fixture, JSON.stringify({ marker }) + "\n");
+  await writeFile(join(cwd, "out"), "keep");
   const result = await new PiIntegrationTest({
     testName: "session-resource", cwd, artifactsDir: join(root, ".tmp/test-runs"),
-    extensions: [process.env.SESSION_RESOURCE_IDE, root, probe],
+    extensions: [process.env.SESSION_RESOURCE_IDE ?? join(root, "node_modules/pi-agent-ide"), root, probe],
     tools: ["read", "search", "write", "insert", "replace", "delete", "copy", "move"],
     rawMode: false, isolateUserResources: false, environment: { PI_CODING_AGENT_DIR: join(cwd, "agent"), SESSION_RESOURCE_ARCHIVE_FIXTURE: fixture },
     conversation: [
@@ -43,5 +44,6 @@ test("Pi reads and searches its own live session and archived history without pe
     if (!getToolResultText(result, `refuse-${name}`).includes(code)) failures.push(`${name}: ${getToolResultText(result, `refuse-${name}`)}`);
   }
   assert.deepEqual(failures, []);
+  assert.equal(await readFile(join(cwd, "out"), "utf8"), "keep");
   assert.ok(!getSystemPrompt(result).includes(marker));
 });
