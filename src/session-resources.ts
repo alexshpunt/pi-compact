@@ -4,12 +4,13 @@ import { connectReadPlugin, READ_API_VERSION, READ_PROTOCOL } from "pi-agent-ide
 import { ResourceError } from "pi-agent-ide/api/resource";
 import { connectSearchPlugin, SEARCH_API_VERSION, SEARCH_PROTOCOL, selectionData } from "pi-agent-ide/api/search";
 import { searchSessionFile, type SessionMatch } from "./session-search.ts";
+import { readSessionWindow } from "./session-read.ts";
 
 const GUIDE = `# Session history
 
 Read or search \`session:live\` for the current session and \`session:archive\` for entries removed by compaction.
 
-Each line is one JSONL entry, including tool calls and results. Search matches literal text within one line, ignoring case by default; caseSensitive and wholeWord are supported. Read a match's source with offset set to its line number. For more search results, repeat the same query and options with the returned More address as path.
+Each line is one JSONL entry, including tool calls and results. Read with a positive line offset and limit; the default is 50 lines. A page is capped at 64 KiB, so a long line can be cut. Search matches literal text within one line, ignoring case by default; caseSensitive and wholeWord are supported. Read a match's source with offset set to its line number. For more search results, repeat the same query and options with the returned More address as path. These windows are not editable selections.
 
 Session resources are read-only. SESSION_EDIT_READ_ONLY, SESSION_DELETE_READ_ONLY, SESSION_MOVE_READ_ONLY and SESSION_COPY_READ_ONLY mean no change was made. SESSION_NO_FILE means this session has no file. SESSION_ARCHIVE_NOT_FOUND means it has no archive. SESSION_INVALID_ADDRESS means the address is not supported. SESSION_SEARCH_UNSUPPORTED means an unsupported search option or query was supplied; use a literal single-line query without include or exclude. SESSION_SEARCH_FAILED means the file could not be searched.
 `;
@@ -32,6 +33,30 @@ export function registerSessionResources(pi: ExtensionAPI) {
           ? { kind: "resolved", resource: { source, read: async () => [{ type: "text", text: GUIDE }] } }
           : { kind: "not-handled" };
       } } });
+      api.addHandler({ stage: "pre-read", async handler(context) {
+        const source = context.request.path;
+        if (!own(source) || source === "session:guide") return { kind: "continue", context };
+        const fail = (code: string) => ({ kind: "return" as const, result: {
+          content: [{ type: "text" as const, text: `${code}: ${source}. Read session:guide for supported addresses and options.` }],
+          details: { source, resolvedBy: "session" }, isError: true,
+        } });
+        if (source !== "session:live" && source !== "session:archive") return fail("SESSION_INVALID_ADDRESS");
+        const { offset = 1, limit = 50, views = [] } = context.request;
+        if (!Number.isSafeInteger(offset) || offset < 1 || !Number.isSafeInteger(limit) || limit < 1 || limit > 1000 || views.length) return fail("SESSION_INVALID_RANGE");
+        const file = currentFile?.();
+        if (!file || !file.endsWith(".jsonl")) return fail("SESSION_NO_FILE");
+        try {
+          const page = await readSessionWindow(source === "session:live" ? file : file.replace(/\.jsonl$/, ".archive.jsonl"), { offset, limit, signal: context.resolverContext.signal });
+          const label = page.endLine < page.startLine ? `No lines at or after ${page.startLine}.` : `Lines ${page.startLine}–${page.endLine}:`;
+          const text = `${label}${page.text ? `\n${page.text}` : ""}${page.truncated ? `\nPage byte limit reached; the last line may be incomplete. Resume at offset ${page.endLine + 1} for later lines.` : ""}`;
+          return { kind: "return", result: { content: [{ type: "text", text }],
+            script: { kind: "native", source, blocks: [{ type: "text", text }] },
+            details: { source, resolvedBy: "session", startLine: page.startLine, endLine: page.endLine } } };
+        } catch (error) {
+          if (error instanceof Error && error.name === "AbortError") throw error;
+          return fail((error as NodeJS.ErrnoException).code === "ENOENT" && source === "session:archive" ? "SESSION_ARCHIVE_NOT_FOUND" : "SESSION_READ_FAILED");
+        }
+      } });
       api.describe({ path: "session:guide explains how to read and search this session and its archive." });
     },
   });

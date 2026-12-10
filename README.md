@@ -16,6 +16,10 @@ The agent receives a one-line notice as estimated context usage crosses 20, 40, 
 
 The model-only `context_usage` tool reports estimated tokens, window size, remaining capacity and the last compaction with the number of messages since it. When usage is unavailable, the result says so.
 
+## Session history
+
+With Pi Agent IDE enabled, `read` and `search` can inspect the current session at `session:live` and removed entries at `session:archive`. Both resources are read-only. Read `session:guide` for addresses, paging, limits and errors.
+
 ## Session trimming
 
 After a successful compaction, the extension rewrites the session file in place, removing history hidden by the checkpoint while preserving the model context and extension state. The session keeps its file and ID. Validation or concurrent changes prevent an unsafe rewrite. Original removed or changed entries are appended, unchanged, to `X.archive.jsonl` beside session `X.jsonl` before replacement. Do not write to the same session from multiple Pi processes.
