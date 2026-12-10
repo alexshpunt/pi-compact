@@ -26,7 +26,7 @@ After a successful compaction, the extension rewrites the session file in place,
 
 ### Extension checkpoints
 
-Extensions can opt in to trimming their old state records. After a successful compaction and immediately before taking its trim snapshot, pi-compact emits `pi-compact:prepare-checkpoints` on `pi.events` with `{ ctx, compactionId }`. The event is synchronous: a participant must synchronously write a `custom` entry using `pi.appendEntry("pi-compact:checkpoint", data)` before its handler returns. Async work is not awaited. There is no request when automatic trimming is disabled.
+Extensions can opt in to trimming their old state records. After a successful compaction and immediately before taking its trim snapshot, pi-compact emits `pi-compact:prepare-checkpoints` on `pi.events` with `{ ctx, compactionId, archivesOtherBranches: true }`. The flag means that the following trim keeps only the active branch live and moves every other branch to the archive. If the field is absent, participants must assume that other branches remain live. The event is synchronous: a participant must synchronously write a `custom` entry using `pi.appendEntry("pi-compact:checkpoint", data)` before its handler returns. Async work is not awaited. There is no request when automatic trimming is disabled.
 
 Version 1 checkpoint data has this shape:
 

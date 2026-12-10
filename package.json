@@ -1,6 +1,6 @@
 {
   "name": "@alexshp/pi-compact",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A Pi tool for agent-authored context compaction.",
   "type": "module",
   "license": "MIT",

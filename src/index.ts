@@ -240,7 +240,7 @@ async function trimAfterCompaction(
 
   // Pi's event bus does not await handlers. Only checkpoints persisted during this emit
   // can be considered by this trim.
-  pi.events.emit("pi-compact:prepare-checkpoints", { ctx, compactionId });
+  pi.events.emit("pi-compact:prepare-checkpoints", { ctx, compactionId, archivesOtherBranches: true });
   const eligibleCheckpoints = new Set(manager.getBranch().filter((entry) =>
     entry.type === "custom" && entry.customType === "pi-compact:checkpoint").map((entry) => entry.id));
   if (!sameSession()) return;

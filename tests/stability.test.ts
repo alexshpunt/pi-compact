@@ -59,7 +59,8 @@ async function setup(options: { orphan?: boolean; visibleEdit?: boolean } = {}) 
   const manager = SessionManager.open(path);
   const notifications: Array<{ message: string; level: string }> = [];
   const handlers = new Map<string, (...args: any[]) => any>();
-  register({ events: new EventEmitter(), on: (name: string, handler: (...args: any[]) => any) => handlers.set(name, handler), registerCommand: () => {} } as unknown as ExtensionAPI);
+  const events = new EventEmitter();
+  register({ events, on: (name: string, handler: (...args: any[]) => any) => handlers.set(name, handler), registerCommand: () => {} } as unknown as ExtensionAPI);
   const ctx = {
     cwd: directory, isProjectTrusted: () => false, sessionManager: manager,
     ui: { notify: (message: string, level: string) => notifications.push({ message, level }) },
@@ -72,8 +73,18 @@ async function setup(options: { orphan?: boolean; visibleEdit?: boolean } = {}) 
   // Let an old fire-and-forget implementation finish too, so failures do not race cleanup.
   const settle = async () => { await new Promise((resolve) => setTimeout(resolve, 100)); };
   const leftovers = async () => (await readdir(directory)).filter((name) => !["session.jsonl", "session.archive.jsonl"].includes(name));
-  return { path, manager, ctx, original, handlers, compact, settle, leftovers, notifications };
+  return { path, manager, ctx, original, handlers, events, compact, settle, leftovers, notifications };
 }
+
+test("checkpoint participants receive the archive behavior of the following trim", async () => {
+  const live = await setup();
+  const payloads: unknown[] = [];
+  live.events.on("pi-compact:prepare-checkpoints", (payload) => payloads.push(payload));
+
+  await live.compact();
+
+  expect(payloads).toEqual([{ ctx: live.ctx, compactionId: "checkpoint", archivesOtherBranches: true }]);
+});
 
 test("recovers an orphan hidden by the latest checkpoint without changing Pi context or IDs", async () => {
   const live = await setup({ orphan: true });
