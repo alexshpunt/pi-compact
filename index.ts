@@ -113,17 +113,17 @@ export default function compactExtension(pi: ExtensionAPI) {
   pi.registerTool({
     name: "compact",
     label: "Compact",
-    description: "Compact older context using a summary you write, retain recent messages according to Pi's compaction settings, then continue the task. Pi does not make a separate summarization request. Call this tool directly, by itself, at a meaningful milestone.",
-    promptSnippet: "Compact context using your own task summary and continue",
+    description: "Use compact to replace stale context with your summary and continue the task. Call it directly, by itself, after every milestone, when stale output piles up, and before switching tasks. Earlier work stays readable and searchable through session:live and session:archive; read session:guide for details.",
+    promptSnippet: "Compact stale context and continue from your summary",
     promptGuidelines: [
-      "Call compact at a meaningful milestone: after planning before implementation, after implementation before integration or testing, or after finishing one feature before starting the next.",
-      "Write a concise summary of the current task: goal, progress, decisions, next actions, and important new task-specific facts that cannot be recovered. Preserve what is needed to continue; omit generic rules already available in AGENTS.md, skills, or other infrastructure.",
+      "Call compact after every milestone, such as after planning before implementation or after implementation before testing. Also call it when stale output piles up, such as long logs, repeated notices or a finished investigation, and before switching tasks. Don't wait for the context to fill or for someone to ask.",
+      "Write a concise summary of what is needed to continue; omit generic instructions available elsewhere.",
     ],
     exposure: "model-only",
     executionMode: "sequential",
     parameters: Type.Object({
-      summary: Type.String({ description: "Write the context needed to continue the current task after compaction, including the next action." }),
-      fresh: Type.Optional(Type.Boolean({ description: "true also drops the recent messages, so work continues from the summary alone. Use it when the next step needs a clean context, such as reviewing your own work with fresh eyes. Default: false." })),
+      summary: Type.String({ description: "Write what is needed to continue: the goal, progress, decisions, next action and important task-specific facts. Omit generic instructions available elsewhere." }),
+      fresh: Type.Optional(Type.Boolean({ description: "true starts the next step from the summary alone. Use it when the next stage needs a clean context, such as reviewing your own work with fresh eyes. Default: false." })),
     }),
     async execute(_id, { summary, fresh }, _signal, _onUpdate, ctx) {
       if (!summary.trim()) throw new Error("The summary must not be empty.");
