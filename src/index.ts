@@ -223,6 +223,7 @@ async function runSurgery(ctx: ExtensionCommandContext): Promise<void> {
  * the compaction instead of at some later quiet moment.
  */
 async function trimAfterCompaction(
+  pi: ExtensionAPI,
   compactionId: string,
   ctx: ExtensionContext,
   isCurrent: () => boolean,
@@ -237,6 +238,12 @@ async function trimAfterCompaction(
   }
   const sameSession = () => isCurrent() && manager.getSessionFile() === sourcePath && manager.getSessionId() === sessionId;
 
+  // Pi's event bus does not await handlers. Only checkpoints persisted during this emit
+  // can be considered by this trim.
+  pi.events.emit("pi-compact:prepare-checkpoints", { ctx, compactionId });
+  const eligibleCheckpoints = new Set(manager.getBranch().filter((entry) =>
+    entry.type === "custom" && entry.customType === "pi-compact:checkpoint").map((entry) => entry.id));
+  if (!sameSession()) return;
   const snapshot = await readSessionPrefix(sourcePath);
   if (!sameSession()) return;
   if (manager.getLeafId() !== (snapshot.entries.at(-1)?.id ?? null)) throw new SessionChangedError(sourcePath);
@@ -253,7 +260,7 @@ async function trimAfterCompaction(
 
   const replacementPath = replacementSessionPath(sourcePath);
   try {
-    const replacement = await writeReplacementSession(replacementPath, buildCompactionCheckpoint(snapshot));
+    const replacement = await writeReplacementSession(replacementPath, buildCompactionCheckpoint(snapshot, eligibleCheckpoints));
     if (!sameSession()) return;
     if (replacement.byteLength >= snapshot.sourceSize) {
       notify("Compacted session not trimmed: the rewrite would not save space.", "info");
@@ -342,7 +349,7 @@ export default function register(pi: ExtensionAPI): void {
         const isCurrent = () => generation === request.generation && autoAfterCompaction;
         const notify = notifyFor(request.ctx, request.generation, request.deferNotice);
         try {
-          await trimAfterCompaction(request.id, request.ctx, isCurrent, notify);
+          await trimAfterCompaction(pi, request.id, request.ctx, isCurrent, notify);
         } catch (error) {
           if (!isCurrent() || isStaleContextError(error)) continue;
           if (error instanceof SessionChangedError) {

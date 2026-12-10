@@ -9,6 +9,7 @@ import {
   buildSlimSession,
   commitInPlace,
   parseSession,
+  readSessionPrefix,
   replacementSessionPath,
   serializeSession,
   type SessionEntry,
@@ -171,6 +172,29 @@ test("archive survives a failed replacement and retry without losing original li
   expect(new Set(archiveLines).size).toBe(archiveLines.length);
 });
 
+test("rejects invalid UTF-8 rather than rewriting the original bytes", () => {
+  const raw = Buffer.concat([Buffer.from(fixtureText().slice(0, -1)), Buffer.from([0xff, 0x0a])]);
+  expect(() => parseSession(raw, "invalid.jsonl")).toThrow("not valid UTF-8");
+});
+test("preserves a noncanonical header and archives every ignored physical line", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "pi-archive-lines-"));
+  temporaryDirectories.push(directory);
+  const source = join(directory, "source.jsonl");
+  const replacement = join(directory, "replacement.jsonl");
+  const lines = fixtureText().split("\n");
+  lines[0] = `  ${lines[0]}  `;
+  lines.splice(2, 0, "", "", "\0\0", "  ");
+  await writeFile(source, lines.join("\n"));
+  const original = await readSessionPrefix(source);
+  await writeFile(replacement, serializeSession(buildCompactionCheckpoint(original)));
+  commitInPlace(source, replacement, original, original.entries.at(-1)!.id!);
+  const live = await readFile(source, "utf8");
+  const archive = await readFile(join(directory, "source.archive.jsonl"), "utf8");
+  expect(live.split("\n")[0]).toBe(lines[0]);
+  expect(archive.split("\n").filter((line) => line === "")).toHaveLength(3); // two lines plus trailing split
+  expect(archive.split("\n")).toContain("\0\0");
+  expect(archive.split("\n")).toContain("  ");
+});
 describe("session surgery", () => {
   test("automatic checkpoint drops everything the model cannot see and keeps the rest unchanged", () => {
     const parsed = parse();
