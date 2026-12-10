@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { estimateTokens, type ExtensionAPI, type ProjectedSessionEntry } from "@earendil-works/pi-coding-agent";
+import { estimateTokens, getAgentDir, type ExtensionAPI, type ProjectedSessionEntry } from "@earendil-works/pi-coding-agent";
 import { createNativeCompactionAdapter } from "./native-compaction.js";
 import { Type } from "typebox";
 import registerSessionSurgery from "./src/index.ts";
+import { loadSessionSurgeryConfig } from "./src/config.ts";
 
 function firstKeptEntryId(entries: ProjectedSessionEntry[], persistedIds: Set<string>, keepRecentTokens: number): string | null {
   // Only select persisted, visible message boundaries, never a tool result.
@@ -42,27 +43,67 @@ export default function compactExtension(pi: ExtensionAPI) {
   };
   let warnedThreshold = 0;
   let lastCompactionId: string | undefined;
+  let warningLevels: number[] = [];
+
+  pi.on("session_start", (_event, ctx) => {
+    warnedThreshold = 0;
+    lastCompactionId = undefined;
+    try {
+      warningLevels = loadSessionSurgeryConfig(ctx.cwd, getAgentDir(), ctx.isProjectTrusted()).contextWarningLevels;
+    } catch {
+      // Session surgery reports the configuration error at startup.
+      warningLevels = [];
+    }
+  });
 
   pi.on("turn_end", (event, ctx) => {
     if (event.outcome !== "completed" || pending !== undefined) return;
-    const compaction = ctx.sessionManager.getBranch().reverse().find((entry) => entry.type === "compaction");
+    const compaction = ctx.sessionManager.getBranch().slice().reverse().find((entry) => entry.type === "compaction");
     if (compaction?.id !== lastCompactionId) {
       warnedThreshold = 0;
       lastCompactionId = compaction?.id;
     }
     const percent = ctx.getContextUsage()?.percent;
     if (percent == null || !Number.isFinite(percent)) return;
-    const threshold = Math.floor(percent / 5) * 5;
-    if (threshold < 80 || threshold <= warnedThreshold) return;
+    const threshold = Math.max(0, ...warningLevels.filter((level) => level <= percent));
+    if (threshold <= warnedThreshold) return;
     warnedThreshold = threshold;
     const remaining = Math.max(0, Math.floor(100 - percent));
     return {
       entries: [...event.entries, {
         type: "custom_message", customType: "context-warning", display: false,
-        content: `Context is ${Math.floor(percent)}% full; approximately ${remaining}% remains. Compact immediately to avoid losing relevant information.`,
+        content: `Context is ${Math.floor(percent)}% full; approximately ${remaining}% remains.`,
       }],
       continue: true,
     };
+  });
+
+  pi.registerTool({
+    name: "context_usage",
+    label: "Context usage",
+    description: "Use context_usage to check how much context is in use, for example before deciding whether to compact or after a run of large outputs.",
+    promptSnippet: "Check context usage and the last compaction",
+    exposure: "model-only",
+    parameters: Type.Object({}),
+    async execute(_id, _params, _signal, _onUpdate, ctx) {
+      const usage = ctx.getContextUsage();
+      const window = usage?.contextWindow ?? ctx.model?.contextWindow;
+      const format = (number: number) => Math.round(number).toLocaleString("en-US");
+      const context = usage?.tokens != null && usage.percent != null && window != null
+        ? `Context: approximately ${format(usage.tokens)} / ${format(window)} tokens (${Math.floor(usage.percent)}% full; ${format(Math.max(0, window - usage.tokens))} tokens remaining).`
+        : window != null
+          ? `Context: usage and remaining tokens are unknown; window size is ${format(window)} tokens.`
+          : "Context: usage, remaining tokens and window size are unknown.";
+      const branch = ctx.sessionManager.getBranch();
+      const index = branch.length - 1 - [...branch].reverse().findIndex((entry) => entry.type === "compaction");
+      const hasCompaction = index < branch.length;
+      const last = !hasCompaction ? "Last compaction: none in this conversation." : (() => {
+        const timestamp = new Date(branch[index].timestamp).toISOString().slice(0, 16).replace("T", " ");
+        const messages = branch.slice(index + 1).filter((entry) => entry.type === "message").length;
+        return `Last compaction: ${timestamp} UTC; ${messages} messages since.`;
+      })();
+      return { content: [{ type: "text", text: `${context}\n${last}` }], details: {} };
+    },
   });
 
   pi.registerTool({

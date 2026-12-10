@@ -56,13 +56,13 @@ describe("Session Surgery settings adapter", () => {
     expect(packageJson.files).toContain("src");
   });
 
-  test("publishes the one option the extension reads, with the default config.ts resolves", async () => {
+  test("publishes the extension options and their defaults", async () => {
     const { agentDir, projectRoot } = await rig();
     const schema = adapter.schema();
     expect(schema.extension.id).toBe("pi-compact");
     expect(schema.sections[0].rows[0].reload).toBe("reload");
     const rows = schema.sections.flatMap((section: { rows: unknown[] }) => section.rows) as Array<{ id: string; default: unknown; scopes: string[] }>;
-    expect(rows.map((row) => row.id)).toEqual(["autoAfterCompaction"]);
+    expect(rows.map((row) => row.id)).toEqual(["autoAfterCompaction", "contextWarningLevels"]);
     expect(rows[0]?.scopes).toEqual(["global", "project"]);
     expect(rows[0]?.default).toBe(loadSessionSurgeryConfig(projectRoot, agentDir, true).autoAfterCompaction);
   });
@@ -105,6 +105,20 @@ describe("Session Surgery settings adapter", () => {
     await expect(adapter.read(ctx, "global")).rejects.toMatchObject({ code: "STORE_INVALID" });
     await expect(adapter.set(ctx, { rowId: "autoAfterCompaction", scope: "global", value: true, expectedRevision: hash('{"autoAfterCompaction":"yes"}\n') })).rejects.toMatchObject({ code: "STORE_INVALID" });
     expect(await readFile(globalFile, "utf8")).toBe('{"autoAfterCompaction":"yes"}\n');
+  });
+
+  test("levels can be edited in Settings and inherit from global storage", async () => {
+    const { ctx, agentDir, projectRoot, globalFile } = await rig();
+    const global = await adapter.read(ctx, "global");
+    expect(global.values.contextWarningLevels.value).toEqual(["20", "40", "60", "80", "85", "90", "95"]);
+    await adapter.set(ctx, { rowId: "contextWarningLevels", scope: "global", value: ["15", "75"], expectedRevision: global.revision });
+    expect(JSON.parse(await readFile(globalFile, "utf8")).contextWarningLevels).toEqual([15, 75]);
+    expect(loadSessionSurgeryConfig(projectRoot, agentDir, true).contextWarningLevels).toEqual([15, 75]);
+    const project = await adapter.read(ctx, "project");
+    expect(project.values.contextWarningLevels).toEqual({ value: ["15", "75"], origin: "global", overridden: false });
+    await adapter.set(ctx, { rowId: "contextWarningLevels", scope: "project", value: [], expectedRevision: project.revision });
+    expect(loadSessionSurgeryConfig(projectRoot, agentDir, true).contextWarningLevels).toEqual([]);
+    await expect(adapter.set(ctx, { rowId: "contextWarningLevels", scope: "global", value: ["95", "20"], expectedRevision: undefined })).rejects.toMatchObject({ code: "INVALID_VALUE" });
   });
 
   test("a stale revision is refused and writes nothing", async () => {
