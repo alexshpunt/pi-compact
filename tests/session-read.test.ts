@@ -14,6 +14,21 @@ describe("session line windows", () => {
       expect(await readSessionWindow(file, { offset: 10, limit: 2 })).toMatchObject({ text: '', startLine: 10, endLine: 9 });
     } finally { await rm(dir, { recursive: true, force: true }); }
   });
+  it("continues a truncated Unicode line without gaps or broken characters", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "session-read-"));
+    try {
+      const file = join(dir, "s.jsonl");
+      const original = "😀".repeat(30000) + "end";
+      await writeFile(file, original + "\n");
+      const first = await readSessionWindow(file, { offset: 1, limit: 1 });
+      expect(first.next).toBeDefined();
+      const second = await readSessionWindow(file, { offset: first.next!.line, column: first.next!.column, limit: 1 });
+      expect(first.text + second.text).toBe(original);
+      expect(second.next).toBeUndefined();
+      const middle = await readSessionWindow(file, { offset: 1, column: 1, limit: 1 });
+      expect(middle.text.startsWith("😀")).toBe(true);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
   it("caps a huge line and reports truncation", async () => {
     const dir = await mkdtemp(join(tmpdir(), "session-read-"));
     try {

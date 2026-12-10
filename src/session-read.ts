@@ -14,8 +14,8 @@ function utf8Prefix(text: string, bytes: number): string {
 }
 
 export async function readSessionWindow(
-  file: string, options: { offset: number; limit: number; signal?: AbortSignal },
-): Promise<{ text: string; startLine: number; endLine: number; truncated: boolean }> {
+  file: string, options: { offset: number; limit: number; column?: number; signal?: AbortSignal },
+): Promise<{ text: string; startLine: number; endLine: number; truncated: boolean; next?: { line: number; column: number } }> {
   options.signal?.throwIfAborted();
   const stream = createReadStream(file, { encoding: "utf8", signal: options.signal });
   const lines = createInterface({ input: stream, crlfDelay: Infinity });
@@ -23,22 +23,27 @@ export async function readSessionWindow(
   let lineNumber = 0;
   let bytes = 0;
   let truncated = false;
+  let next: { line: number; column: number } | undefined;
   try {
     for await (const line of lines) {
       options.signal?.throwIfAborted();
       lineNumber++;
       if (lineNumber < options.offset) continue;
       const available = MAX_PAGE_BYTES - bytes - (page.length ? 1 : 0);
-      if (available <= 0) { truncated = true; break; }
-      const text = utf8Prefix(line, available);
+      if (available <= 0) { truncated = true; next = { line: lineNumber, column: 0 }; break; }
+      let column = lineNumber === options.offset ? options.column ?? 0 : 0;
+      // Do not split a surrogate pair when a caller chooses a character position.
+      if (column > 0 && column < line.length && /[\uDC00-\uDFFF]/.test(line[column]) && /[\uD800-\uDBFF]/.test(line[column - 1])) column--;
+      const remainder = line.slice(column);
+      const text = utf8Prefix(remainder, available);
       page.push(text);
       bytes += Buffer.byteLength(text) + (page.length > 1 ? 1 : 0);
-      if (text.length !== line.length) { truncated = true; break; }
+      if (text.length !== remainder.length) { truncated = true; next = { line: lineNumber, column: column + text.length }; break; }
       if (page.length === options.limit) break;
     }
   } finally {
     lines.close();
     stream.destroy();
   }
-  return { text: page.join("\n"), startLine: options.offset, endLine: options.offset + page.length - 1, truncated };
+  return { text: page.join("\n"), startLine: options.offset, endLine: options.offset + page.length - 1, truncated, ...(next ? { next } : {}) };
 }

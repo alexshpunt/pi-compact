@@ -17,7 +17,8 @@ test("Pi reads and searches its own live session and archived history without pe
   const marker = process.env.SESSION_RESOURCE_MARKER ?? "session-probe-2541";
   const line = Number(process.env.SESSION_RESOURCE_MARKER_LINE ?? 1);
   assert.ok(Number.isSafeInteger(line) && line > 0);
-  if (!process.env.SESSION_RESOURCE_ARCHIVE_FIXTURE) await writeFile(fixture, JSON.stringify({ marker }) + "\n");
+  const localFixture = !process.env.SESSION_RESOURCE_ARCHIVE_FIXTURE;
+  if (localFixture) await writeFile(fixture, JSON.stringify({ padding: "x".repeat(70000), marker }) + "\n");
   await writeFile(join(cwd, "out"), "keep");
   const result = await new PiIntegrationTest({
     testName: "session-resource", cwd, artifactsDir: join(root, ".tmp/test-runs"),
@@ -28,13 +29,19 @@ test("Pi reads and searches its own live session and archived history without pe
       call("live", "read", { path: "session:live", offset: 1, limit: 1 }),
       call("search", "search", { path: "session:archive", query: marker }),
       call("archive", "read", { path: "session:archive", offset: line, limit: 1 }),
+      ...(localFixture ? [call("long-line", "read", { path: "session:archive?line=1&column=69900" })] : []),
       ...[ ["write", { path: "session:live", content: "no" }], ["insert", { path: "session:archive", after: "x", text: "no" }], ["replace", { path: "session:live", at: "x", text: "no" }], ["delete", { path: "session:archive" }], ["copy", { path: "session:archive", target: "out" }], ["move", { path: "out", target: "session:live" }] ].map(([name, args]) => call(`refuse-${name}`, name, args)),
       assistantMessage([text("Done")]),
     ], timeoutMs: 60000,
   }).run("Inspect session history.");
   assert.equal(result.exitCode, 0);
   assert.equal(getToolExecution(result, "archive").isError, false);
-  assert.match(getToolResultText(result, "archive"), new RegExp(marker));
+  if (localFixture) {
+    assert.match(getToolResultText(result, "search"), /session:archive\?line=1&column=\d+/);
+    assert.match(getToolResultText(result, "long-line"), new RegExp(marker));
+  } else {
+    assert.match(getToolResultText(result, "archive"), new RegExp(marker));
+  }
   assert.match(getToolResultText(result, "search"), new RegExp(`session:archive:${line}:`));
   assert.equal(getToolExecution(result, "live").isError, false);
   const failures = [];

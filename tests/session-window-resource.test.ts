@@ -25,6 +25,20 @@ function installed(file: string) {
 }
 
 describe("session read resource", () => {
+  it("reads a long line at a returned character position and resumes without losing text", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "session-window-resource-"));
+    try {
+      const file = join(dir, "s.jsonl");
+      await writeFile(file, "a".repeat(70000) + "needle" + "b".repeat(70000) + "\n");
+      const read = installed(file);
+      const page = await read({ request: { path: "session:live?line=1&column=69900" }, resolverContext: { cwd: dir } });
+      expect(page).toMatchObject({ kind: "return", result: { content: [{ text: expect.stringContaining("needle") }], details: { next: expect.stringMatching(/^session:live\?line=1&column=\d+$/) } } });
+      if (page.kind !== "return") throw new Error("expected page");
+      const next = (page.result.details as { next: string }).next;
+      const continued = await read({ request: { path: next }, resolverContext: { cwd: dir } });
+      expect(continued).toMatchObject({ kind: "return", result: { content: [{ text: expect.stringContaining("b") }] } });
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
   it("returns requested live and archived windows with absolute line metadata", async () => {
     const dir = await mkdtemp(join(tmpdir(), "session-window-resource-"));
     try {
