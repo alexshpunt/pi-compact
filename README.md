@@ -90,6 +90,7 @@ pi -e /absolute/path/to/pi-compact
 ```
 
 ## Development
+CI runs the `Tests` check on pull requests and pushes to `main`.
 
 ```bash
 npm install --ignore-scripts --legacy-peer-deps
