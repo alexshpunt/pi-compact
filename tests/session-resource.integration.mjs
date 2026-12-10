@@ -24,9 +24,9 @@ test("Pi reads and searches its own live session and archived history without pe
     rawMode: false, isolateUserResources: false, environment: { PI_CODING_AGENT_DIR: join(cwd, "agent"), SESSION_RESOURCE_ARCHIVE_FIXTURE: fixture },
     conversation: [
       call("live", "read", { path: "session:live", offset: 1, limit: 1 }),
-      call("archive", "read", { path: "session:archive", offset: line, limit: 1 }),
       call("search", "search", { path: "session:archive", query: marker }),
-      ...[ ["write", { path: "session:live", content: "no" }], ["insert", { path: "session:archive", text: "no" }], ["replace", { path: "session:live", at: "x", text: "no" }], ["delete", { path: "session:archive" }], ["copy", { path: "session:archive", target: "out" }], ["move", { path: "out", target: "session:live" }] ].map(([name, args]) => call(`refuse-${name}`, name, args)),
+      call("archive", "read", { path: "session:archive", offset: line, limit: 1 }),
+      ...[ ["write", { path: "session:live", content: "no" }], ["insert", { path: "session:archive", after: "x", text: "no" }], ["replace", { path: "session:live", at: "x", text: "no" }], ["delete", { path: "session:archive" }], ["copy", { path: "session:archive", target: "out" }], ["move", { path: "out", target: "session:live" }] ].map(([name, args]) => call(`refuse-${name}`, name, args)),
       assistantMessage([text("Done")]),
     ], timeoutMs: 60000,
   }).run("Inspect session history.");
@@ -35,6 +35,10 @@ test("Pi reads and searches its own live session and archived history without pe
   assert.match(getToolResultText(result, "archive"), new RegExp(marker));
   assert.match(getToolResultText(result, "search"), new RegExp(`session:archive:${line}:`));
   assert.equal(getToolExecution(result, "live").isError, false);
-  for (const name of ["write", "insert", "replace", "delete", "copy", "move"]) assert.equal(getToolExecution(result, `refuse-${name}`).isError, true, name);
+  for (const name of ["write", "insert", "replace", "delete", "copy", "move"]) {
+    assert.equal(getToolExecution(result, `refuse-${name}`).isError, true, name);
+    const code = ["write", "insert", "replace"].includes(name) ? "SESSION_EDIT_READ_ONLY" : `SESSION_${name.toUpperCase()}_READ_ONLY`;
+    assert.ok(getToolResultText(result, `refuse-${name}`).includes(code), name);
+  }
   assert.ok(!getSystemPrompt(result).includes(marker));
 });

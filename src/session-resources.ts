@@ -57,7 +57,7 @@ export function registerSessionResources(pi: ExtensionAPI) {
           return fail((error as NodeJS.ErrnoException).code === "ENOENT" && source === "session:archive" ? "SESSION_ARCHIVE_NOT_FOUND" : "SESSION_READ_FAILED");
         }
       } });
-      api.describe({ path: "session:guide explains how to read and search this session and its archive." });
+      api.describe({ offset: "For session:live and session:archive, use a positive line number; read session:guide for details." });
     },
   });
 
