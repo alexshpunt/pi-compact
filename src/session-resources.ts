@@ -10,7 +10,7 @@ const GUIDE = `# Session history
 
 Read or search \`session:live\` for the current session and \`session:archive\` for entries removed by compaction.
 
-Each line is one JSONL entry, including tool calls and results. Read with a positive line offset and limit; the default is 50 lines. A page is capped at 64 KiB; read its Next address to continue, including within a long line. Search matches literal text within one line, ignoring case by default; caseSensitive and wholeWord are supported. Read the address shown with a match to see its surrounding text. Addresses use zero-based UTF-16 columns. For more search results, repeat the same query and options with the returned More address as path. These windows are not editable selections.
+Each line is one JSONL entry, including tool calls and results. Read with a positive line offset and limit; the default is 50 lines for session:live and session:archive, or one line for a search hit or Next address. An explicit offset overrides the address line and column. A page is capped at 64 KiB; read its Next address to continue, including within a long line. Search matches literal text within one line, ignoring case by default; caseSensitive and wholeWord are supported. Read the address shown with a match to see its surrounding text. Addresses use zero-based UTF-16 columns. For more search results, repeat the same query and options with the returned More address as path. These windows are not editable selections.
 
 Session resources are read-only. SESSION_EDIT_READ_ONLY, SESSION_DELETE_READ_ONLY, SESSION_MOVE_READ_ONLY and SESSION_COPY_READ_ONLY mean no change was made. SESSION_NO_FILE means this session has no file. SESSION_ARCHIVE_NOT_FOUND means it has no archive. SESSION_INVALID_ADDRESS means the address is not supported. SESSION_SEARCH_UNSUPPORTED means an unsupported search option or query was supplied; use a literal single-line query without include or exclude. SESSION_SEARCH_FAILED means the file could not be searched.
 `;
@@ -43,9 +43,8 @@ export function registerSessionResources(pi: ExtensionAPI) {
         } });
         const address = /^session:(live|archive)(?:\?line=([1-9]\d*)&column=(0|[1-9]\d*))?$/.exec(source);
         if (!address || (address[2] && (!Number.isSafeInteger(Number(address[2])) || !Number.isSafeInteger(Number(address[3]))))) return fail("SESSION_INVALID_ADDRESS");
-        if (address[2] && context.request.offset !== undefined) return fail("SESSION_INVALID_RANGE");
-        const { offset = address[2] ? Number(address[2]) : 1, limit = 50, views = [] } = context.request;
-        const column = address[3] ? Number(address[3]) : 0;
+        const { offset = address[2] ? Number(address[2]) : 1, limit = address[2] && context.request.offset === undefined ? 1 : 50, views = [] } = context.request;
+        const column = context.request.offset === undefined && address[3] ? Number(address[3]) : 0;
         if (!Number.isSafeInteger(offset) || offset < 1 || !Number.isSafeInteger(limit) || limit < 1 || limit > 1000 || views.length) return fail("SESSION_INVALID_RANGE");
         const file = currentFile?.();
         if (!file || !file.endsWith(".jsonl")) return fail("SESSION_NO_FILE");
