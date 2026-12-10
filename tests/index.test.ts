@@ -417,7 +417,7 @@ test("does not replace the file if an appended entry references discarded histor
   };
   handlers.get("session_start")?.({ type: "session_start", reason: "startup" }, live.ctx);
   handlers.get("session_compact")?.({ compactionEntry: { id: "c1" } }, live.ctx);
-  await settle(() => expect(live.notified.some((notice) => notice.level === "error")).toBe(true));
+  await settle(() => expect(live.notified.some((notice) => notice.level === "warning")).toBe(true));
   expect(live.reopened).toEqual([]);
   expect(await readFile(sourcePath, "utf8")).toBe(sourceWithAppend);
   expect(await leftoverReplacements(sourcePath)).toEqual([]);

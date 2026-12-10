@@ -10,6 +10,9 @@ const fixture = fileURLToPath(new URL("./fixtures/fork-navigation-probe.ts", imp
 const extension = fileURLToPath(new URL("../index.ts", import.meta.url));
 const pi = process.env.PI_COMPACT_TEST_PI ?? "pi";
 const jsonLines = (value) => value.trimEnd().split("\n").map(JSON.parse);
+const userText = (message) => message.role !== "user" ? "" : typeof message.content === "string"
+  ? message.content
+  : message.content.filter((part) => part.type === "text").map((part) => part.text).join("");
 
 /** A small RPC client that waits for both command responses and completed agent turns. */
 class PiRpc {
@@ -115,13 +118,17 @@ test("tree navigation, compaction and fresh resume archive the abandoned branch"
   const state = await process.command("get_state");
   assert.ok(state.sessionFile);
   const beforeNavigation = (await process.command("get_entries")).entries;
-  const abandoned = beforeNavigation.find((entry) => entry.type === "message" && entry.message?.role === "user" &&
-    typeof entry.message.content === "string" && entry.message.content.startsWith("ABANDONED-BRANCH"));
+  const abandoned = beforeNavigation.find((entry) => entry.type === "message" &&
+    userText(entry.message).startsWith("ABANDONED-BRANCH"));
   assert.ok(abandoned, "the abandoned branch was persisted before navigating");
 
   const navigation = await process.command("prompt", { message: "/rewind-fork-probe" });
   assert.equal(navigation.disposition, "handled");
   await process.prompt(`ACTIVE-CONTINUATION ${"active history ".repeat(3000)}`);
+  const activeMessages = (await process.command("get_messages")).messages;
+  assert.ok(activeMessages.some((message) => userText(message).startsWith("ACTIVE-CONTINUATION")));
+  assert.ok(!activeMessages.some((message) => userText(message).startsWith("ABANDONED-BRANCH")),
+    "navigation removed the abandoned branch from the active context");
   assert.ok((await process.command("get_entries")).entries.some((entry) => entry.id === abandoned.id));
   const before = await readFile(state.sessionFile, "utf8");
   await process.command("compact");
@@ -142,6 +149,6 @@ test("tree navigation, compaction and fresh resume archive the abandoned branch"
   assert.ok(!(await process.command("get_entries")).entries.some((entry) => entry.id === abandoned.id));
   await process.prompt("RESUMED-MARKER");
   const messages = await process.command("get_messages");
-  assert.ok(messages.messages.some((message) => message.role === "user" && message.content === "RESUMED-MARKER"));
+  assert.ok(messages.messages.some((message) => userText(message) === "RESUMED-MARKER"));
   await process.close();
 });
