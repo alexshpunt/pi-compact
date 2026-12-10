@@ -4,11 +4,25 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { PiIntegrationTest, assistantMessage, text, toolCall } from "pi-coding-agent-test";
+import { PiIntegrationTest, assistantMessage, getToolResultText, text, toolCall } from "pi-coding-agent-test";
 
 const extension = fileURLToPath(new URL("../index.ts", import.meta.url));
 const artifactsDir = fileURLToPath(new URL("../.tmp/test-runs", import.meta.url));
 const call = (id, name, args) => assistantMessage([toolCall({ id, name, arguments: args })], { stopReason: "toolUse" });
+
+test("context_usage is callable in a real Pi session", async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), "lpt-2540-context-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const result = await new PiIntegrationTest({
+    testName: "context-usage", cwd, artifactsDir, extensions: [extension], tools: ["context_usage"],
+    timeoutMs: 30000,
+    conversation: [call("usage", "context_usage", {}), assistantMessage([text("Done.")])],
+  }).run("Check context usage.");
+  const output = getToolResultText(result, "usage");
+  assert.match(output, /^Context: /);
+  assert.match(output, /tokens (remaining|are unknown|\(.*remaining)/);
+  assert.match(output, /Last compaction: none in this conversation\./);
+});
 
 test("context warnings cross thresholds once and rearm after compaction", async (t) => {
   const cwd = await mkdtemp(join(tmpdir(), "pi-warning-"));
