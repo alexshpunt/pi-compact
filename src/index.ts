@@ -8,6 +8,7 @@ import { loadSessionSurgeryConfig } from "./config.ts";
 import type { ParsedSession } from "./session.ts";
 import {
   activeBranch,
+  archiveManualSession,
   buildCompactionCheckpoint,
   buildSlimSession,
   commitInPlace,
@@ -136,6 +137,7 @@ async function switchToReplacement(
       return "deferred";
     }
 
+    archiveManualSession(sourcePath, replacementPath, snapshot.raw);
     const switched = await ctx.switchSession(replacementPath, {
       withSession: async (nextCtx) => {
         replacementStarted = true;
@@ -186,7 +188,7 @@ async function runSurgery(ctx: ExtensionCommandContext): Promise<void> {
 
   const confirmed = await ctx.ui.confirm(
     "Rewrite this session?",
-    `${preview.text}\n\nThis creates a new session file and removes the old one after the switch. The removed tool history is gone for good.`,
+    `${preview.text}\n\nThis creates a new session file and removes the old one after the switch. Original history is kept in an archive beside the new session.`,
   );
   if (!confirmed) {
     ctx.ui.notify("Session surgery cancelled", "info");

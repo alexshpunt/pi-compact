@@ -70,7 +70,7 @@ async function setup(options: { orphan?: boolean; visibleEdit?: boolean } = {}) 
   };
   // Let an old fire-and-forget implementation finish too, so failures do not race cleanup.
   const settle = async () => { await new Promise((resolve) => setTimeout(resolve, 100)); };
-  const leftovers = async () => (await readdir(directory)).filter((name) => name !== "session.jsonl");
+  const leftovers = async () => (await readdir(directory)).filter((name) => !["session.jsonl", "session.archive.jsonl"].includes(name));
   return { path, manager, ctx, original, handlers, compact, settle, leftovers, notifications };
 }
 
