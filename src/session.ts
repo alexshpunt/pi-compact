@@ -28,6 +28,8 @@ export interface SlimSession {
   entries: SessionEntry[];
   originalCount: number;
   keptCount: number;
+  /** Original physical header line, when an in-place rewrite must preserve its bytes. */
+  headerLine?: string;
 }
 
 /** A validation failure with a short, payload-free explanation for the status line. */
@@ -53,6 +55,7 @@ export function parseSession(raw: Buffer, sourcePath: string): ParsedSession {
 /** Only the live input may have old orphans or empty physical records; replacements stay strict. */
 function parseSessionRecords(raw: Buffer, sourcePath: string, liveInput: boolean): ParsedSession {
   const text = raw.toString("utf8");
+  if (!Buffer.from(text, "utf8").equals(raw)) fail(`${sourcePath}: session is not valid UTF-8`, "the session file contains invalid UTF-8");
   if (!text.endsWith("\n")) fail(`${sourcePath}: JSONL must end with a newline`, "the session file ends with an incomplete record");
   const lines = text.split("\n").slice(0, -1);
 
@@ -300,7 +303,7 @@ function lastCompactionId(branch: SessionEntry[]): string | undefined {
 }
 
 /** Materialize Pi's latest system checkpoint for runtimes that restore tools only from raw messages. */
-function branchWithSystemCheckpoint(session: ParsedSession): SessionEntry[] {
+function branchWithSystemCheckpoint(session: ParsedSession, preserve: ReadonlySet<string> = new Set()): SessionEntry[] {
   const branch = structuredClone(activeBranch(session));
   let checkpointIndex = -1;
   for (let index = branch.length - 1; index >= 0; index -= 1) {
@@ -328,7 +331,7 @@ function branchWithSystemCheckpoint(session: ParsedSession): SessionEntry[] {
   let boundary = branch.findIndex((entry) => entry.id === compaction.firstKeptEntryId);
   if (boundary < 0 || Array.isArray(compaction.retainedTail)) boundary = checkpointIndex;
 
-  const usedIds = new Set(branch.map((entry) => entry.id!));
+  const usedIds = new Set(session.entries.map((entry) => entry.id!));
   const checkpoint: SessionEntry = {
     type: "message", id: freshId(usedIds), parentId: null, timestamp: compaction.timestamp, message,
   };
@@ -336,7 +339,7 @@ function branchWithSystemCheckpoint(session: ParsedSession): SessionEntry[] {
   if (boundary < checkpointIndex && isSystem(branch[boundary])) compaction.firstKeptEntryId = checkpoint.id;
   return branch.flatMap((entry, index) => [
     ...(index === boundary ? [checkpoint] : []),
-    ...(index < checkpointIndex && isSystem(entry) ? [] : [entry]),
+    ...(index < checkpointIndex && isSystem(entry) && !preserve.has(entry.id!) ? [] : [entry]),
   ]);
 }
 
@@ -367,6 +370,61 @@ function relinkEntries(header: SessionEntry, retained: RetainedEntry[], original
   };
 }
 
+const EXTENSION_CHECKPOINT = "pi-compact:checkpoint";
+
+/** Validate an entire declaration before accepting any of its coverage. */
+function checkpointCoverage(branch: SessionEntry[], boundary: number, eligible?: ReadonlySet<string>): Set<string> {
+  const covered = new Set<string>();
+  const positions = new Map(branch.map((entry, index) => [entry.id!, index]));
+  for (const [checkpointIndex, checkpoint] of branch.entries()) {
+    if (checkpoint.type !== "custom" || checkpoint.customType !== EXTENSION_CHECKPOINT ||
+        (eligible && !eligible.has(checkpoint.id!))) continue;
+    const data = checkpoint.data;
+    if (!data || typeof data !== "object" || Array.isArray(data) || data.version !== 1 ||
+        typeof data.owner !== "string" || !data.owner.trim() || !Object.hasOwn(data, "state") ||
+        !Array.isArray(data.types) || !data.types.length ||
+        !data.types.every((type: unknown) => typeof type === "string" && type.length > 0) ||
+        new Set(data.types).size !== data.types.length || !Array.isArray(data.covers) ||
+        !data.covers.every((id: unknown) => typeof id === "string" && id.length > 0) ||
+        new Set(data.covers).size !== data.covers.length) continue;
+    const types = new Set<string>(data.types);
+    const valid = data.covers.every((id: string) => {
+      const index = positions.get(id);
+      if (index === undefined || index >= checkpointIndex) return false;
+      const entry = branch[index];
+      // Checkpoints remain live; their coverage must never depend on a removed checkpoint.
+      return isExtensionRecord(entry) && entry.customType !== EXTENSION_CHECKPOINT && types.has(entry.customType);
+    });
+    if (!valid) continue;
+    for (const id of data.covers as string[]) {
+      if (positions.get(id)! < boundary) covered.add(id);
+    }
+  }
+  return covered;
+}
+
+/** All other branches and every ancestor they need, without changing their topology. */
+function otherBranchHistory(session: ParsedSession, active: SessionEntry[]): Set<string> {
+  const activeIds = new Set(active.map((entry) => entry.id!));
+  const byId = new Map(session.entries.map((entry) => [entry.id!, entry]));
+  const required = new Set<string>();
+  for (const entry of session.entries) {
+    if (activeIds.has(entry.id!)) continue;
+    let current: SessionEntry | undefined = entry;
+    const path = new Set<string>();
+    while (current && !required.has(current.id!)) {
+      if (path.has(current.id!)) fail("session tree contains a cycle");
+      path.add(current.id!);
+      required.add(current.id!);
+      if (current.parentId === null) break;
+      const parent = byId.get(current.parentId!);
+      if (!parent) fail("another branch has a missing parent", "retained history has a missing parent");
+      current = parent;
+    }
+  }
+  return required;
+}
+
 /**
  * Build the automatic replacement: keep everything the model can see, drop the rest.
  *
@@ -375,8 +433,10 @@ function relinkEntries(header: SessionEntry, retained: RetainedEntry[], original
  * it is dropped here together with every older compaction record, except the controls and system
  * state needed to resume. The visible context is copied unchanged.
  */
-export function buildCompactionCheckpoint(session: ParsedSession): SlimSession {
-  const branch = branchWithSystemCheckpoint(session);
+export function buildCompactionCheckpoint(session: ParsedSession, eligibleCheckpoints?: ReadonlySet<string>): SlimSession {
+  const originalBranch = activeBranch(session);
+  const required = otherBranchHistory(session, originalBranch);
+  const branch = branchWithSystemCheckpoint(session, required);
   let compactionIndex = -1;
   for (let index = branch.length - 1; index >= 0; index -= 1) {
     if (branch[index].type === "compaction") {
@@ -398,13 +458,16 @@ export function buildCompactionCheckpoint(session: ParsedSession): SlimSession {
   const visible: Array<{ entry: SessionEntry; index: number }> = branch
     .slice(firstKeptIndex)
     .map((entry, offset) => ({ entry, index: firstKeptIndex + offset }))
-    .filter(({ entry }) => entry.type !== "compaction" || entry.id === compaction.id);
+    .filter(({ entry }) => entry.type !== "compaction" || entry.id === compaction.id || required.has(entry.id!));
   const keptToolCallIds = toolCallIds(visible.map(({ entry }) => entry));
 
+  const covered = checkpointCoverage(branch, firstKeptIndex, eligibleCheckpoints);
   const controls = new Map<string, { index: number; entry: SessionEntry }>();
   const preservedRecords: Array<{ index: number; entry: SessionEntry }> = [];
   for (const [index, entry] of branch.slice(0, firstKeptIndex).entries()) {
-    if (entry.type === "model_change") {
+    if (required.has(entry.id!)) {
+      preservedRecords.push({ index, entry: structuredClone(entry) });
+    } else if (entry.type === "model_change") {
       controls.set("model", { index, entry: structuredClone(entry) });
     } else if (
       entry.type === "message" &&
@@ -429,7 +492,7 @@ export function buildCompactionCheckpoint(session: ParsedSession): SlimSession {
       controls.set("session-info", { index, entry: structuredClone(entry) });
     } else if (entry.type === "message" && entry.message?.role === "system") {
       preservedRecords.push({ index, entry });
-    } else if (isExtensionRecord(entry) && !(index === 0 && entry.parentId !== null)) {
+    } else if (isExtensionRecord(entry) && !covered.has(entry.id!) && !(index === 0 && entry.parentId !== null)) {
       // Invisible to the model, but extensions read their state back from the branch. A root that
       // points to a missing parent is damaged history: it stays hidden and is dropped, never relinked.
       const record = retainedExtensionRecord(entry, keptToolCallIds);
@@ -449,7 +512,31 @@ export function buildCompactionCheckpoint(session: ParsedSession): SlimSession {
     return { originalId, entry, index };
   });
 
-  return relinkEntries(session.header, retained, session.entries.length);
+  const result = relinkEntries(session.header, retained, session.entries.length);
+  result.headerLine = session.raw.subarray(0, session.raw.indexOf(0x0a)).toString("utf8");
+  if (required.size === 0) return result;
+
+  const originals = new Map(session.entries.map((entry, index) => [entry.id!, { entry, index }]));
+  const activeIds = new Set(originalBranch.map((entry) => entry.id!));
+  // Shared ancestors must remain identical: otherwise replaying another branch changes its state.
+  for (const entry of result.entries) {
+    if (required.has(entry.id!) && !isDeepStrictEqual(entry, originals.get(entry.id!)?.entry)) {
+      fail("cannot preserve another branch's shared history", "another branch's history cannot be preserved safely");
+    }
+  }
+  const ranked = result.entries.map((entry, index) => {
+    const original = originals.get(entry.id!);
+    if (original) return { entry, rank: original.index * 2 };
+    const next = result.entries.slice(index + 1).map((candidate) => originals.get(candidate.id!)).find(Boolean);
+    return { entry, rank: (next?.index ?? session.entries.length) * 2 - 1 };
+  });
+  for (const entry of session.entries) {
+    if (!activeIds.has(entry.id!)) ranked.push({ entry: structuredClone(entry), rank: originals.get(entry.id!)!.index * 2 });
+  }
+  ranked.sort((a, b) => a.rank - b.rank);
+  result.entries = ranked.map(({ entry }) => entry);
+  result.keptCount = result.entries.length;
+  return result;
 }
 
 /**
@@ -479,7 +566,7 @@ export function buildSlimSession(session: ParsedSession): SlimSession {
 /** Serialize a rebuilt session as newline-delimited JSON. */
 export function serializeSession(session: SlimSession): Buffer {
   return Buffer.from(
-    `${[session.header, ...session.entries].map((entry) => JSON.stringify(entry)).join("\n")}\n`,
+    `${[session.headerLine ?? JSON.stringify(session.header), ...session.entries.map((entry) => JSON.stringify(entry))].join("\n")}\n`,
     "utf8",
   );
 }
@@ -520,8 +607,11 @@ function appendArchive(path: string, records: string[]): void {
   const lines = complete ? complete.slice(0, -1).split("\n") : [];
   const partial = existing.subarray(lastNewline + 1);
   const known = new Set(lines);
-  for (const line of lines) JSON.parse(line);
-  let pending = records.filter((line) => !known.has(line));
+  const isEmptyPhysicalLine = (line: string) => !line.trim() || /^\0+\r?$/u.test(line);
+  for (const line of lines) if (!isEmptyPhysicalLine(line)) JSON.parse(line);
+  // Empty/NUL lines have no IDs and may occur more than once. Preserve every occurrence;
+  // a retry after an interrupted write may add duplicates, but must never lose one.
+  let pending = records.filter((line) => isEmptyPhysicalLine(line) || !known.has(line));
   let prefix = Buffer.alloc(0);
   if (partial.length) {
     const matches = pending.filter((line) => Buffer.from(line).subarray(0, partial.length).equals(partial));
@@ -532,8 +622,8 @@ function appendArchive(path: string, records: string[]): void {
   }
   const additions: string[] = [];
   for (const line of pending) {
-    if (!known.has(line)) {
-      JSON.parse(line);
+    if (isEmptyPhysicalLine(line) || !known.has(line)) {
+      if (!isEmptyPhysicalLine(line)) JSON.parse(line);
       additions.push(line);
       known.add(line);
     }
@@ -554,8 +644,8 @@ function appendArchive(path: string, records: string[]): void {
 function entryLines(raw: Buffer): string[] {
   const lines = raw.toString("utf8").split("\n");
   if (lines.pop() !== "") throw new Error("Cannot archive an incomplete session line");
-  // Live input may contain blank or all-NUL physical lines; these are not session entries.
-  return lines.slice(1).filter((line) => line.trim() && !/^\0+\r?$/u.test(line));
+  // The header stays live. Blank and NUL physical lines are preserved in the archive too.
+  return lines.slice(1);
 }
 
 /** Preserve the original records and any earlier archive when manual surgery changes filenames. */
@@ -563,7 +653,7 @@ export function archiveManualSession(sourcePath: string, replacementPath: string
   const previous = archivePath(sourcePath);
   const prior = existsSync(previous) ? readFileSync(previous, "utf8") : "";
   if (prior && !prior.endsWith("\n")) throw new Error(`Incomplete archive ${previous}`);
-  appendArchive(archivePath(replacementPath), [...prior.split("\n").filter(Boolean), ...entryLines(raw)]);
+  appendArchive(archivePath(replacementPath), [...(prior ? prior.split("\n").slice(0, -1) : []), ...entryLines(raw)]);
 }
 
 const REWRITE_SUFFIX = /(?:\.(?:surgery|restored)-[^.]+)+$/u;

@@ -24,6 +24,45 @@ With Pi Agent IDE enabled, `read` and `search` can inspect the current session a
 
 After a successful compaction, the extension rewrites the session file in place, removing history hidden by the checkpoint while preserving the model context and extension state. The session keeps its file and ID. Validation or concurrent changes prevent an unsafe rewrite. Original removed or changed entries are appended, unchanged, to `X.archive.jsonl` beside session `X.jsonl` before replacement. Do not write to the same session from multiple Pi processes.
 
+### Extension checkpoints
+
+Extensions can opt in to trimming their old state records. After a successful compaction and immediately before taking its trim snapshot, pi-compact emits `pi-compact:prepare-checkpoints` on `pi.events` with `{ ctx, compactionId }`. The event is synchronous: a participant must synchronously write a `custom` entry using `pi.appendEntry("pi-compact:checkpoint", data)` before its handler returns. Async work is not awaited. There is no request when automatic trimming is disabled.
+
+Version 1 checkpoint data has this shape:
+
+```ts
+{
+  version: 1,
+  owner: "my-extension",       // stable, nonempty extension identifier
+  types: ["my-extension:event"], // customType values owned by this extension
+  covers: ["entry-id-1", "entry-id-2"], // exact existing record IDs
+  state: { /* JSON-serializable state at this checkpoint */ },
+}
+```
+
+The extension is responsible for serializing complete state and for restoring it on session start or tree changes: load its checkpoint on the relevant branch, then replay later records. `covers` must list only its own `custom` or `custom_message` records on the checkpoint's active branch that precede the checkpoint. A checkpoint is a promise that its state replaces every listed record for **all** consumers of those records. Do not opt in if another extension still needs those raw records. Compute `covers` from the current branch each time; records removed by an earlier trim no longer exist. The checkpoint may include state gathered from all branches, but only active-branch records can be covered.
+
+Pi-compact validates the complete declaration before using any coverage. It retains records in the visible model tail, records shared with another branch, and all other branches and their ancestors. Unknown versions, malformed declarations, absent IDs, foreign types and records after the checkpoint grant no coverage. Checkpoint entries themselves are retained. Extensions with no valid checkpoint keep their state records under the existing retention policy. The archive retains original lines even for entries rewritten only to reconnect the tree. Trim can be refused if a branch's history cannot be preserved safely.
+
+A minimal synchronous handler looks like this (replace `snapshotState` with the extension's own state reconstruction):
+
+```ts
+pi.events.on("pi-compact:prepare-checkpoints", ({ ctx }) => {
+  const branch = ctx.sessionManager.getBranch();
+  const records = branch.filter((entry) =>
+    entry.type === "custom" && entry.customType === "my-extension:event");
+  pi.appendEntry("pi-compact:checkpoint", {
+    version: 1,
+    owner: "my-extension",
+    types: ["my-extension:event"],
+    covers: records.map((entry) => entry.id),
+    state: snapshotState(branch),
+  });
+});
+```
+
+The protocol does not authenticate ownership: extensions run with the same process privileges. An extension must not claim another extension's records. State must be JSON serializable and must not rely on asynchronous operations during the event. Pi's event bus catches handler errors; once an extension writes a checkpoint, it is treated as committed even if the handler later throws. Build and validate the entire state first, and append the checkpoint only as the final commit step.
+
 The manual `/session-surgery` command previews a more aggressive rewrite and asks for confirmation. It creates a replacement session without tool history and removes the old file after switching. Its `X.archive.jsonl` contains the original entries and any earlier archived history.
 
 Automatic trimming is enabled by default. Configure it and context notice levels in `~/.pi/agent/extensions/session-surgery.json` or, for a trusted project, `<project>/.pi/session-surgery.json`; project settings take precedence. Existing pi-session-surgery settings continue to work. Herdr Settings exposes both settings under Compact. Configuration is read when a session starts.
