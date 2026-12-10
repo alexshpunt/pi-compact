@@ -107,6 +107,10 @@ test("tree navigation, compaction and fresh resume archive the abandoned branch"
   t.after(() => rm(cwd, { recursive: true, force: true }));
   await mkdir(join(cwd, "agent"));
   await mkdir(join(cwd, "sessions"));
+  await mkdir(join(cwd, ".pi"));
+  await writeFile(join(cwd, ".pi", "settings.json"), JSON.stringify({
+    compaction: { enabled: false, keepRecentTokens: 100 },
+  }));
   await writeFile(join(cwd, "agent", "settings.json"), JSON.stringify({
     compaction: { enabled: false, keepRecentTokens: 100 },
   }));
@@ -125,6 +129,7 @@ test("tree navigation, compaction and fresh resume archive the abandoned branch"
   const navigation = await process.command("prompt", { message: "/rewind-fork-probe" });
   assert.equal(navigation.disposition, "handled");
   await process.prompt(`ACTIVE-CONTINUATION ${"active history ".repeat(3000)}`);
+  await process.prompt(`ACTIVE-FOLLOWUP ${"more active history ".repeat(3000)}`);
   const activeMessages = (await process.command("get_messages")).messages;
   assert.ok(activeMessages.some((message) => userText(message).startsWith("ACTIVE-CONTINUATION")));
   assert.ok(!activeMessages.some((message) => userText(message).startsWith("ABANDONED-BRANCH")),
