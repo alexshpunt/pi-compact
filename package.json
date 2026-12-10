@@ -38,8 +38,13 @@
     "vite": "^8.4.2",
     "vitest": "^5.1.2"
   },
+  "overrides": {
+    "@earendil-works/pi-ai": "1.5.2"
+  },
   "scripts": {
-    "test": "node --test --test-concurrency=1 tests/*.test.mjs && vitest run tests/*.test.ts",
+    "test": "npm run test:node && npm run test:unit",
+    "test:node": "node --test --test-concurrency=1 tests/*.test.mjs",
+    "test:unit": "vitest run tests/*.test.ts",
     "test:integration": "node --test --test-concurrency=1 tests/*.integration.mjs",
     "typecheck": "tsc --noEmit --allowImportingTsExtensions --module NodeNext --moduleResolution NodeNext --target ES2023 --strict --skipLibCheck index.ts tests/fixtures/cancel.ts tests/fixtures/lifecycle.ts tests/fixtures/native-lifecycle.ts"
   },
