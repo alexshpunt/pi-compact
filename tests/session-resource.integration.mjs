@@ -35,10 +35,12 @@ test("Pi reads and searches its own live session and archived history without pe
   assert.match(getToolResultText(result, "archive"), new RegExp(marker));
   assert.match(getToolResultText(result, "search"), new RegExp(`session:archive:${line}:`));
   assert.equal(getToolExecution(result, "live").isError, false);
+  const failures = [];
   for (const name of ["write", "insert", "replace", "delete", "copy", "move"]) {
     assert.equal(getToolExecution(result, `refuse-${name}`).isError, true, name);
     const code = ["write", "insert", "replace"].includes(name) ? "SESSION_EDIT_READ_ONLY" : `SESSION_${name.toUpperCase()}_READ_ONLY`;
-    assert.ok(getToolResultText(result, `refuse-${name}`).includes(code), name);
+    if (!getToolResultText(result, `refuse-${name}`).includes(code)) failures.push(`${name}: ${getToolResultText(result, `refuse-${name}`)}`);
   }
+  assert.deepEqual(failures, []);
   assert.ok(!getSystemPrompt(result).includes(marker));
 });
