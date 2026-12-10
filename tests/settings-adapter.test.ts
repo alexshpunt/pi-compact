@@ -5,7 +5,6 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, test } from "vitest";
 
-// @ts-expect-error The adapter is plain JavaScript that the Herdr settings host runs.
 import { adapter } from "../src/settings-adapter.mjs";
 import { loadSessionSurgeryConfig } from "../src/config.ts";
 
@@ -58,8 +57,8 @@ describe("Session Surgery settings adapter", () => {
   });
 
   test("publishes the one option the extension reads, with the default config.ts resolves", async () => {
-    const { ctx, agentDir, projectRoot } = await rig();
-    const schema = adapter.schema(ctx);
+    const { agentDir, projectRoot } = await rig();
+    const schema = adapter.schema();
     expect(schema.extension.id).toBe("pi-compact");
     expect(schema.sections[0].rows[0].reload).toBe("reload");
     const rows = schema.sections.flatMap((section: { rows: unknown[] }) => section.rows) as Array<{ id: string; default: unknown; scopes: string[] }>;

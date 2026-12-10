@@ -42,6 +42,7 @@ export const adapter = {
     const mine = await store(ctx, scope).read();
     checkStored(ctx, mine.object);
     const global = scope === "project" ? await store(ctx, "global").read() : mine;
+    /** @type {Record<string, {value: boolean, origin: string, overridden: boolean}>} */
     const values = {};
     for (const row of ROWS) {
       if (row.id in mine.object) values[row.id] = { value: mine.object[row.id], origin: scope, overridden: true };
