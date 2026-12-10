@@ -76,7 +76,7 @@ function previewText(sourceBytes: number, slimBytes: number, kept: number, remov
     `Estimated removal: ${formatBytes(saved)} (${percent.toFixed(1)}%)`,
     `Entries kept: ${kept}; removed: ${removed}`,
     "Keeps user messages, assistant text/thinking, control records, and the newest compaction.",
-    "Removes tool calls, tool results, bash records, and extension entries.",
+    "Removes tool calls, tool results, bash records, and display-only extension entries; keeps extension state.",
   ].join("\n");
 }
 
