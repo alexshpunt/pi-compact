@@ -12,14 +12,23 @@ interface AuthoredCompaction {
   instructions: string;
   summary: string;
   isCurrent(): boolean;
-  prepare(session: AgentSession, tokensBefore: number, signal: AbortSignal): CompactionResult;
+  prepare(session: AgentSession, tokensBefore: number, signal: AbortSignal, boundary: boolean): CompactionResult;
+  boundaryFinished(): void;
 }
+
+type BoundarySession = {
+  _compactBeforeNextAssistantResponse(this: AgentSession, context: unknown): Promise<unknown>;
+  _runAutoCompaction(reason: "threshold", willRetry: false): Promise<boolean>;
+};
+type BoundaryHook = BoundarySession["_compactBeforeNextAssistantResponse"];
 
 interface AdapterState {
   users: Set<symbol>;
   requests: WeakMap<ReadonlySessionManager, AuthoredCompaction>;
   original: AgentSession["compact"];
   wrapped: AgentSession["compact"];
+  originalBoundary?: BoundaryHook;
+  wrappedBoundary?: BoundaryHook;
   autoCompactionHolds: Set<symbol>;
   restoreAutoCompaction?: () => void;
 }
@@ -38,7 +47,7 @@ function override<T extends object, K extends keyof T>(target: T, key: K, value:
   };
 }
 
-async function compactWithHandoff(session: AgentSession, request: AuthoredCompaction, run: () => ReturnType<AgentSession["compact"]>) {
+async function compactWithHandoff<T>(session: AgentSession, request: AuthoredCompaction, boundary: boolean, run: () => Promise<T>): Promise<T> {
   const manager = session.sessionManager;
   const runner = session.extensionRunner;
   if (!runner) throw new Error("The compaction extension runner is unavailable.");
@@ -77,6 +86,14 @@ async function compactWithHandoff(session: AgentSession, request: AuthoredCompac
   };
   const listen = () => subscribe.call(session, observe);
   unsubscribe = listen();
+  if (boundary) {
+    // Auto compaction reads its preparation settings before emitting compaction_start.
+    const getSettings = session.settingsManager.getCompactionSettings;
+    restoreSettings = override(session.settingsManager, "getCompactionSettings", function (this: AgentSession["settingsManager"], ...args) {
+      restoreSettings();
+      return { ...getSettings.apply(this, args), keepRecentTokens: 0 };
+    });
+  }
   // Wrappers entered by the native call may add observers after us. Keep planning
   // last so every passive start listener reads the original settings.
   restoreSubscribe = override(session, "subscribe", function (this: AgentSession, listener) {
@@ -102,7 +119,7 @@ async function compactWithHandoff(session: AgentSession, request: AuthoredCompac
       event = { ...event, compactionEntry: entry };
     }
     const result = await emit(event);
-    if (event.type !== "session_before_compact" || event.customInstructions !== request.instructions) {
+    if (event.type !== "session_before_compact" || (boundary ? event.reason !== "threshold" : event.customInstructions !== request.instructions)) {
       return result;
     }
     restoreSettings();
@@ -112,7 +129,7 @@ async function compactWithHandoff(session: AgentSession, request: AuthoredCompac
     assertCurrent();
     if (event.signal.aborted) throw new Error("Compaction was cancelled.");
     const supplied: SessionBeforeCompactResult = {
-      compaction: request.prepare(session, event.preparation.tokensBefore, event.signal),
+      compaction: request.prepare(session, event.preparation.tokensBefore, event.signal, boundary),
     };
     // The generic runner return type is conditional on the event discriminant above.
     return supplied as Awaited<ReturnType<typeof emit<T>>>;
@@ -125,7 +142,7 @@ async function compactWithHandoff(session: AgentSession, request: AuthoredCompac
   }
 }
 
-/** Extension-owned adapter around public SDK methods; all lifecycle dispatch stays native. */
+/** Scoped adapter for Pi's native compaction lifecycle, including its private next-turn hook. */
 export function createNativeCompactionAdapter() {
   let state = prototype[adapterKey];
   if (!state) {
@@ -135,8 +152,25 @@ export function createNativeCompactionAdapter() {
     shared.wrapped = function (this: AgentSession, ...args) {
       const request = shared.requests.get(this.sessionManager);
       if (!request || args[0] !== request.instructions) return original.apply(this, args);
-      return compactWithHandoff(this, request, () => original.apply(this, args));
+      return compactWithHandoff(this, request, false, () => original.apply(this, args));
     };
+    const boundaryPrototype = prototype as unknown as BoundarySession;
+    const originalBoundary = boundaryPrototype._compactBeforeNextAssistantResponse;
+    if (typeof originalBoundary === "function" && typeof boundaryPrototype._runAutoCompaction === "function") {
+      shared.originalBoundary = originalBoundary;
+      shared.wrappedBoundary = async function (this: AgentSession, context: unknown) {
+        const request = shared.requests.get(this.sessionManager);
+        if (request && request.isCurrent()) {
+          try {
+            await compactWithHandoff(this, request, true, () => (this as unknown as BoundarySession)._runAutoCompaction("threshold", false));
+          } finally {
+            request.boundaryFinished();
+          }
+        }
+        return originalBoundary.call(this, context);
+      };
+      boundaryPrototype._compactBeforeNextAssistantResponse = shared.wrappedBoundary;
+    }
     prototype[adapterKey] = state;
     prototype.compact = shared.wrapped;
   }
@@ -172,6 +206,10 @@ export function createNativeCompactionAdapter() {
       shared.users.delete(owner);
       if (shared.users.size !== 0) return;
       if (prototype.compact === shared.wrapped) prototype.compact = shared.original;
+      const boundaryPrototype = prototype as unknown as BoundarySession;
+      if (shared.originalBoundary && boundaryPrototype._compactBeforeNextAssistantResponse === shared.wrappedBoundary) {
+        boundaryPrototype._compactBeforeNextAssistantResponse = shared.originalBoundary;
+      }
       if (prototype[adapterKey] === shared) delete prototype[adapterKey];
     },
   };
