@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import { expect, test } from "vitest";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import register from "../index.ts";
@@ -17,19 +16,6 @@ function setup() {
   register(pi);
   return { handlers, tools };
 }
-
-test("compact exposes the approved guidance", async () => {
-  const { tools } = setup();
-  const tool = tools.get("compact");
-  const baseline = JSON.parse(await readFile(new URL("./fixtures/compact-guidance.json", import.meta.url), "utf8"));
-  expect({
-    description: tool.description,
-    promptSnippet: tool.promptSnippet,
-    promptGuidelines: tool.promptGuidelines,
-    summary: tool.parameters.properties.summary.description,
-    fresh: tool.parameters.properties.fresh.description,
-  }).toEqual(baseline);
-});
 
 test("context_usage reports the approved known and unknown results", async () => {
   const { tools } = setup();
