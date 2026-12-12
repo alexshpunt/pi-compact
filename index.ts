@@ -37,6 +37,7 @@ export default function compactExtension(pi: ExtensionAPI) {
   let pending: {
     summary: string; fresh: boolean; sessionId: string; instructions: string;
     running: boolean; aborted: boolean; signal?: AbortSignal; unregister?: () => void;
+    knownEntryIds: Set<string>;
     resumeAutoCompaction: () => void;
   } | undefined;
   const clearPending = () => {
@@ -75,7 +76,7 @@ export default function compactExtension(pi: ExtensionAPI) {
   pi.registerTool({
     name: "compact",
     label: "Compact",
-    description: "Use compact to replace stale context with your summary and continue the task. Call it directly, by itself, after every milestone, when stale output piles up, and before switching tasks. Earlier work stays readable and searchable through session:live and session:archive; read session:guide for details.",
+    description: "Use compact to replace stale context with your summary and continue the task. The summary takes effect before your next response; a newer call replaces a summary that is still pending. Call it directly, by itself, after every milestone, when stale output piles up, and before switching tasks. Earlier work stays readable and searchable through session:live and session:archive; read session:guide for details.",
     promptSnippet: "Compact stale context and continue from your summary",
     promptGuidelines: [
       "Call compact after every milestone, such as after planning before implementation or after implementation before testing. Also call it when stale output piles up, such as long logs, repeated notices or a finished investigation, and before switching tasks. Don't wait for the context to fill or for someone to ask.",
@@ -89,16 +90,51 @@ export default function compactExtension(pi: ExtensionAPI) {
     }),
     async execute(_id, { summary, fresh }, _signal, _onUpdate, ctx) {
       if (!summary.trim()) throw new Error("The summary must not be empty.");
-      if (pending !== undefined) throw new Error("A compaction is already scheduled.");
+      const replaced = pending !== undefined;
+      clearPending();
       adapter ??= createNativeCompactionAdapter();
-      pending = {
+      const operation: NonNullable<typeof pending> = pending = {
         summary, fresh: fresh === true, sessionId: ctx.sessionManager.getSessionId(),
         instructions: `pi-compact:${randomUUID()}`, running: false, aborted: false,
+        knownEntryIds: new Set(ctx.sessionManager.getBranch().map(entry => entry.id)),
         resumeAutoCompaction: adapter.suspendAutoCompaction(),
       };
+      const isCurrent = () => pending === operation && ctx.sessionManager.getSessionId() === operation.sessionId;
+      operation.unregister = adapter.schedule(ctx.sessionManager, {
+        instructions: operation.instructions,
+        summary: operation.summary,
+        isCurrent,
+        boundaryFinished() {
+          if (pending === operation) clearPending();
+        },
+        prepare(session, tokensBefore, signal, boundary) {
+          operation.signal = signal;
+          const branch = session.sessionManager.getBranch();
+          let firstKept: string | null = null;
+          if (!operation.fresh) {
+            const settings = session.settingsManager.getCompactionSettings(session.model);
+            const persistedIds = new Set(branch.map(entry => entry.id));
+            firstKept = firstKeptEntryId(session.sessionManager.buildSessionProjection().entries, persistedIds, settings.keepRecentTokens);
+          }
+          if (boundary) {
+            // Messages delivered after the tool was called belong to the next turn,
+            // even when fresh=true. They must not be summarized away.
+            const queued = branch.find(entry => !operation.knownEntryIds.has(entry.id) && (
+              entry.type === "custom_message" || entry.type === "message" && entry.message.role === "user"
+            ));
+            if (queued && (!firstKept || branch.findIndex(entry => entry.id === queued.id) < branch.findIndex(entry => entry.id === firstKept))) {
+              firstKept = queued.id;
+            }
+          }
+          firstKept ??= session.sessionManager.appendCustomEntry("compact-retain-none");
+          return { summary: operation.summary, firstKeptEntryId: firstKept, tokensBefore };
+        },
+      });
       return {
-        content: [{ type: "text", text: "Compaction scheduled. This run will continue from your summary." }],
-        details: { status: "scheduled" },
+        content: [{ type: "text", text: replaced
+          ? "The earlier pending summary was replaced. Compaction takes effect before the next response."
+          : "Compaction scheduled. The summary takes effect before the next response." }],
+        details: { status: "scheduled", replaced },
         terminate: true,
       };
     },
@@ -119,24 +155,6 @@ export default function compactExtension(pi: ExtensionAPI) {
       if (pending === operation) clearPending();
       return current;
     };
-    operation.unregister = adapter.schedule(ctx.sessionManager, {
-      instructions: operation.instructions,
-      summary: operation.summary,
-      isCurrent,
-      prepare(session, tokensBefore, signal) {
-        operation.signal = signal;
-        let firstKept: string | null = null;
-        if (!operation.fresh) {
-          const settings = session.settingsManager.getCompactionSettings(session.model);
-          const persistedIds = new Set(session.sessionManager.getBranch().map((entry) => entry.id));
-          firstKept = firstKeptEntryId(session.sessionManager.buildSessionProjection().entries, persistedIds, settings.keepRecentTokens);
-        }
-        // An inert custom entry is a supported string boundary with no model messages.
-        // It lets native compaction retain no history without a nullable SDK result.
-        firstKept ??= session.sessionManager.appendCustomEntry("compact-retain-none");
-        return { summary: operation.summary, firstKeptEntryId: firstKept, tokensBefore };
-      },
-    });
     ctx.compact({
       customInstructions: operation.instructions,
       onComplete() {
@@ -160,7 +178,10 @@ export default function compactExtension(pi: ExtensionAPI) {
   // authored result after every registered handler has had the chance to cancel.
   pi.on("session_before_compact", () => {});
   pi.on("session_compact_failed", (event) => {
-    if (pending?.running) pending.aborted = event.aborted;
+    if (pending) pending.aborted = event.aborted;
+  });
+  pi.on("session_start", (_event, ctx) => {
+    if (pending && ctx.sessionManager.getSessionId() !== pending.sessionId) clearPending();
   });
   pi.on("session_shutdown", () => {
     clearPending();
