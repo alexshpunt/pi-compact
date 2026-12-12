@@ -1,5 +1,5 @@
 {
-  "description": "Use compact to replace stale context with your summary and continue the task. Call it directly, by itself, after every milestone, when stale output piles up, and before switching tasks. Earlier work stays readable and searchable through session:live and session:archive; read session:guide for details.",
+  "description": "Use compact to replace stale context with your summary and continue the task. The summary takes effect before your next response; a newer call replaces a summary that is still pending. Call it directly, by itself, after every milestone, when stale output piles up, and before switching tasks. Earlier work stays readable and searchable through session:live and session:archive; read session:guide for details.",
   "promptSnippet": "Compact stale context and continue from your summary",
   "promptGuidelines": [
     "Call compact after every milestone, such as after planning before implementation or after implementation before testing. Also call it when stale output piles up, such as long logs, repeated notices or a finished investigation, and before switching tasks. Don't wait for the context to fill or for someone to ask.",
