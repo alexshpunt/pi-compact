@@ -104,7 +104,14 @@ export default function compactExtension(pi: ExtensionAPI) {
         instructions: operation.instructions,
         summary: operation.summary,
         isCurrent,
-        boundaryFinished() {
+        boundaryFinished(session, applied) {
+          if (isCurrent() && !applied) {
+            // This boundary rebuilds the next request from the persisted projection;
+            // a queued follow-up would arrive only after another assistant response.
+            session.sessionManager.appendCustomMessageEntry(
+              "compact-error", "Compaction failed or was cancelled; the summary was not applied. Check the current session state before continuing.", false,
+            );
+          }
           if (pending === operation) clearPending();
         },
         prepare(session, tokensBefore, signal, boundary) {
