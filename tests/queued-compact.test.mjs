@@ -91,6 +91,9 @@ test("another extension can cancel a queued-boundary checkpoint", async t => {
   const branch = result.traceEvents.filter(event => event.type === "session_snapshot").at(-1).branch;
   assert.equal(branch.filter(entry => entry.type === "compaction").length, 0);
   assert.ok(result.providerRequests[1].messages.some(message => content(message).includes("queued notice 2701")));
+  const notice = branch.find(entry => entry.type === "custom_message" && entry.customType === "compact-error");
+  assert.ok(notice, "the cancellation produces a notice");
+  assert.ok(result.providerRequests[1].messages.some(message => content(message) === content(notice)), "the next request receives the notice");
   const events = (await readFile(join(cwd, "queue-events.jsonl"), "utf8")).trim().split("\n").map(JSON.parse);
   assert.deepEqual(events.map(event => event.type), ["queued", "cancelled"]);
 });

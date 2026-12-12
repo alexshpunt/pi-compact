@@ -13,7 +13,7 @@ interface AuthoredCompaction {
   summary: string;
   isCurrent(): boolean;
   prepare(session: AgentSession, tokensBefore: number, signal: AbortSignal, boundary: boolean): CompactionResult;
-  boundaryFinished(): void;
+  boundaryFinished(session: AgentSession, applied: boolean): void;
 }
 
 type BoundarySession = {
@@ -47,7 +47,7 @@ function override<T extends object, K extends keyof T>(target: T, key: K, value:
   };
 }
 
-async function compactWithHandoff<T>(session: AgentSession, request: AuthoredCompaction, boundary: boolean, run: () => Promise<T>): Promise<T> {
+async function compactWithHandoff<T>(session: AgentSession, request: AuthoredCompaction, boundary: boolean, run: () => Promise<T>, onSaved?: () => void): Promise<T> {
   const manager = session.sessionManager;
   const runner = session.extensionRunner;
   if (!runner) throw new Error("The compaction extension runner is unavailable.");
@@ -107,6 +107,7 @@ async function compactWithHandoff<T>(session: AgentSession, request: AuthoredCom
     assertCurrent();
     if (args[0] !== request.summary) throw new Error("Compaction changed the authored summary.");
     savedId = append.apply(this, args);
+    onSaved?.();
     return savedId;
   });
   const emit = runner.emit.bind(runner);
@@ -161,10 +162,11 @@ export function createNativeCompactionAdapter() {
       shared.wrappedBoundary = async function (this: AgentSession, context: unknown) {
         const request = shared.requests.get(this.sessionManager);
         if (request && request.isCurrent()) {
+          let applied = false;
           try {
-            await compactWithHandoff(this, request, true, () => (this as unknown as BoundarySession)._runAutoCompaction("threshold", false));
+            await compactWithHandoff(this, request, true, () => (this as unknown as BoundarySession)._runAutoCompaction("threshold", false), () => { applied = true; });
           } finally {
-            request.boundaryFinished();
+            request.boundaryFinished(this, applied);
           }
         }
         return originalBoundary.call(this, context);
