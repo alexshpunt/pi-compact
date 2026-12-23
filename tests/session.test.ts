@@ -27,9 +27,10 @@ vi.mock("node:fs", async (load) => {
       return fs.renameSync(...args);
     },
     fsyncSync: (fd: number) => {
-      const target = fault.flush && fs.fstatSync(fd).isDirectory() ? "directory" : "file";
-      if (fault.flush?.target !== target) return fs.fsyncSync(fd);
-      throw Object.assign(new Error(`${fault.flush.code}: injected ${target} flush failure`), { code: fault.flush.code });
+      const flush = fault.flush;
+      const target = fs.fstatSync(fd).isDirectory() ? "directory" : "file";
+      if (flush?.target !== target) return fs.fsyncSync(fd);
+      throw Object.assign(new Error(`${flush.code}: injected ${target} flush failure`), { code: flush.code });
     },
   };
 });
@@ -208,7 +209,7 @@ test("trims on Windows, which refuses to flush a directory", async () => {
   commit();
 
   expect(await readFile(source)).toEqual(checkpoint);
-  const kept = new Set((await readFile(archive, "utf8") + checkpoint).split("\n"));
+  const kept = new Set((await readFile(archive, "utf8") + checkpoint.toString()).split("\n"));
   for (const line of original.raw.toString().trimEnd().split("\n").slice(1)) expect(kept.has(line)).toBe(true);
 });
 

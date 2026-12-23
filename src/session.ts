@@ -616,9 +616,9 @@ function flushDirectory(path: string): void {
   const dir = openSync(path, "r");
   try {
     fsyncSync(dir);
-  } catch (error: any) {
+  } catch (error) {
     // Windows refuses to flush a directory opened for reading; the archive file is already flushed.
-    if (process.platform !== "win32" || error?.code !== "EPERM") throw error;
+    if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM") throw error;
   } finally {
     closeSync(dir);
   }
