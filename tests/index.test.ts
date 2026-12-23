@@ -304,8 +304,7 @@ test("leaves the session file alone for events that arrive before its session_st
   expect(live.reopened).toEqual([]);
 });
 
-// Pi persists a boundary compaction without a session_compact call that we act on, and announces
-// the others, possibly before any turn_start.
+// A compaction can reach us first as a new entry at a turn_start, or as its own session_compact.
 test.each(["turn_start", "session_compact"])(
   "trims a compaction made before session_start, first seen through %s",
   async (firstEvent) => {

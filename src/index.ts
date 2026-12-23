@@ -348,11 +348,11 @@ export default function register(pi: ExtensionAPI): void {
   });
 
   /**
-   * Another extension can start a turn from its `session_start` before ours has run, when an old
-   * compaction cannot yet be told from a new one. Leave the file alone, and remember what existed
-   * at the first such event so that `session_start` does not take a later compaction for history.
+   * Another extension can start a turn from its `session_start` before ours has run. Until then an old
+   * compaction cannot be told from a new one, so leave the file alone and remember what existed at
+   * the first such event: `session_start` must not take a later compaction for history.
    */
-  const isBeforeStart = (ctx: ExtensionContext, arrivingCompactionId?: string): boolean => {
+  const skipBeforeStart = (ctx: ExtensionContext, arrivingCompactionId?: string): boolean => {
     if (started) return false;
     compactionsBeforeStart ??= new Set(compactionIds(ctx).filter((id) => id !== arrivingCompactionId));
     return true;
@@ -410,13 +410,13 @@ export default function register(pi: ExtensionAPI): void {
   };
 
   pi.on("session_compact", async (event, ctx) => {
-    if (isBeforeStart(ctx, event.compactionEntry.id)) return;
+    if (skipBeforeStart(ctx, event.compactionEntry.id)) return;
     // Pi rebuilds its TUI chat after these handlers return.
     await requestTrim(event.compactionEntry.id, ctx, true);
   });
 
   const detectCompaction = async (_event: unknown, ctx: ExtensionContext): Promise<void> => {
-    if (isBeforeStart(ctx)) return;
+    if (skipBeforeStart(ctx)) return;
     if (!autoAfterCompaction && !startupRefusal) return;
     const id = latestCompactionId(ctx);
     if (id && !observedCompactions.has(id)) await requestTrim(id, ctx, false);
