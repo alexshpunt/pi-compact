@@ -58,6 +58,11 @@ function latestCompactionId(ctx: ExtensionContext): string | undefined {
   return undefined;
 }
 
+/** Compactions on every branch of the session. */
+function compactionIds(ctx: ExtensionContext): string[] {
+  return ctx.sessionManager.getEntries().filter((entry) => entry.type === "compaction").map((entry) => entry.id);
+}
+
 function isStaleContextError(error: unknown): boolean {
   return error instanceof Error && error.message.startsWith(STALE_CONTEXT_PREFIX);
 }
@@ -289,6 +294,8 @@ async function trimAfterCompaction(
 /** Register manual surgery and automatic post-compaction checkpointing. */
 export default function register(pi: ExtensionAPI): void {
   let autoAfterCompaction = true;
+  let started = false;
+  let compactionsBeforeStart: Set<string> | undefined;
   let generation = 0;
   const observedCompactions = new Set<string>();
   let requestedCompaction: { id: string; file: string | undefined; sessionId: string } | undefined;
@@ -313,6 +320,7 @@ export default function register(pi: ExtensionAPI): void {
   };
 
   pi.on("session_start", (_event, ctx) => {
+    started = true;
     generation += 1;
     pending = undefined;
     observedCompactions.clear();
@@ -334,11 +342,21 @@ export default function register(pi: ExtensionAPI): void {
     }
     // Navigation to any existing branch must not look like a new compaction.
     if (autoAfterCompaction || startupRefusal) {
-      for (const entry of ctx.sessionManager.getEntries()) {
-        if (entry.type === "compaction") observedCompactions.add(entry.id);
-      }
+      for (const id of compactionsBeforeStart ?? compactionIds(ctx)) observedCompactions.add(id);
     }
+    compactionsBeforeStart = undefined;
   });
+
+  /**
+   * Another extension can start a turn from its `session_start` before ours has run. Until then an old
+   * compaction cannot be told from a new one, so leave the file alone and remember what existed at
+   * the first such event: `session_start` must not take a later compaction for history.
+   */
+  const skipBeforeStart = (ctx: ExtensionContext, arrivingCompactionId?: string): boolean => {
+    if (started) return false;
+    compactionsBeforeStart ??= new Set(compactionIds(ctx).filter((id) => id !== arrivingCompactionId));
+    return true;
+  };
 
   /** Coalesce waiting requests, keeping each context tied to its session lifetime. */
   const runPendingTrim = async (): Promise<void> => {
@@ -392,11 +410,13 @@ export default function register(pi: ExtensionAPI): void {
   };
 
   pi.on("session_compact", async (event, ctx) => {
+    if (skipBeforeStart(ctx, event.compactionEntry.id)) return;
     // Pi rebuilds its TUI chat after these handlers return.
     await requestTrim(event.compactionEntry.id, ctx, true);
   });
 
   const detectCompaction = async (_event: unknown, ctx: ExtensionContext): Promise<void> => {
+    if (skipBeforeStart(ctx)) return;
     if (!autoAfterCompaction && !startupRefusal) return;
     const id = latestCompactionId(ctx);
     if (id && !observedCompactions.has(id)) await requestTrim(id, ctx, false);

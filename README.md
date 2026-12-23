@@ -65,7 +65,7 @@ The protocol does not authenticate ownership: extensions run with the same proce
 
 The manual `/session-surgery` command previews a more aggressive rewrite and asks for confirmation. It creates a replacement session without tool history and removes the old file after switching. Its `X.archive.jsonl` contains the original entries and any earlier archived history.
 
-Automatic trimming is enabled by default. Configure it in `~/.pi/agent/extensions/session-surgery.json` or, for a trusted project, `<project>/.pi/session-surgery.json`; project settings take precedence. Existing pi-session-surgery settings continue to work. Herdr Settings exposes this setting under Compact. Configuration is read when a session starts.
+Automatic trimming is enabled by default. Configure it in `~/.pi/agent/extensions/session-surgery.json` or, for a trusted project, `<project>/.pi/session-surgery.json`; project settings take precedence. Existing pi-session-surgery settings continue to work. Herdr Settings exposes this setting under Compact. Configuration is read when a session starts, and nothing is trimmed before that: an SDK host that never calls `session.bindExtensions()` gets no automatic trimming.
 
 ```json
 {

@@ -285,6 +285,54 @@ test("detects each new checkpoint once without trimming history loaded at startu
   expect(await leftoverReplacements(sourcePath)).toEqual([]);
 });
 
+test("leaves the session file alone for events that arrive before its session_start", async () => {
+  const { handlers } = createPi();
+  const sourcePath = await sessionFile();
+  const before = await readFile(sourcePath, "utf8");
+  const live = createLiveContext(sourcePath);
+
+  await handlers.get("turn_start")?.({}, live.ctx);
+  await handlers.get("session_compact")?.({ compactionEntry: { id: "c1" } }, live.ctx);
+  await handlers.get("agent_settled")?.({}, live.ctx);
+  expect(await readFile(sourcePath, "utf8")).toBe(before);
+
+  // Once started, the compaction loaded with the session is still history.
+  handlers.get("session_start")?.({ reason: "startup" }, live.ctx);
+  await handlers.get("turn_start")?.({}, live.ctx);
+  await handlers.get("agent_settled")?.({}, live.ctx);
+  expect(await readFile(sourcePath, "utf8")).toBe(before);
+  expect(live.reopened).toEqual([]);
+});
+
+// A compaction can reach us first as a new entry at a turn_start, or as its own session_compact.
+test.each(["turn_start", "session_compact"])(
+  "trims a compaction made before session_start, first seen through %s",
+  async (firstEvent) => {
+    const { handlers } = createPi();
+    const sourcePath = await sessionFile();
+    const live = createLiveContext(sourcePath);
+    const manager = live.ctx.sessionManager;
+    manager.appendModelChange("fixture", "fixture-model");
+    const compact = (): string => {
+      manager.appendMessage({ role: "user", content: "Discarded payload. ".repeat(500), timestamp: 3 });
+      const boundary = manager.appendMessage({ role: "user", content: "Retained question", timestamp: 4 });
+      return manager.appendCompaction("Checkpoint made during startup", boundary, 10000);
+    };
+
+    if (firstEvent === "turn_start") {
+      await handlers.get("turn_start")?.({}, live.ctx);
+      compact();
+    } else {
+      await handlers.get("session_compact")?.({ compactionEntry: { id: compact() } }, live.ctx);
+    }
+    handlers.get("session_start")?.({ reason: "startup" }, live.ctx);
+    expect(live.reopened).toEqual([]);
+
+    await handlers.get("turn_start")?.({}, live.ctx);
+    expect(live.reopened, JSON.stringify(live.notified)).toEqual([sourcePath]);
+  },
+);
+
 test("does not mistake navigation to an existing checkpoint for a new compaction", async () => {
   const { handlers } = createPi();
   const sourcePath = await sessionFile();
