@@ -16,18 +16,32 @@ import {
   type SessionEntry,
 } from "../src/session.ts";
 
-const fault = vi.hoisted(() => ({ rename: false }));
+type FlushFault = { target: "file" | "directory"; code: string };
+const fault = vi.hoisted(() => ({ rename: false, flush: undefined as FlushFault | undefined }));
 vi.mock("node:fs", async (load) => {
   const fs = await load<typeof import("node:fs")>();
-  return { ...fs, renameSync: (...args: Parameters<typeof fs.renameSync>) => {
-    if (fault.rename) throw new Error("injected rename failure");
-    return fs.renameSync(...args);
-  } };
+  return {
+    ...fs,
+    renameSync: (...args: Parameters<typeof fs.renameSync>) => {
+      if (fault.rename) throw new Error("injected rename failure");
+      return fs.renameSync(...args);
+    },
+    fsyncSync: (fd: number) => {
+      const flush = fault.flush;
+      const target = fs.fstatSync(fd).isDirectory() ? "directory" : "file";
+      if (flush?.target !== target) return fs.fsyncSync(fd);
+      throw Object.assign(new Error(`${flush.code}: injected ${target} flush failure`), { code: flush.code });
+    },
+  };
 });
 const temporaryDirectories: string[] = [];
+const realPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
+const runAs = (platform: NodeJS.Platform) => Object.defineProperty(process, "platform", { ...realPlatform, value: platform });
 
 afterEach(async () => {
   fault.rename = false;
+  fault.flush = undefined;
+  Object.defineProperty(process, "platform", realPlatform);
   const { rm } = await import("node:fs/promises");
   await Promise.all(temporaryDirectories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
 });
@@ -171,6 +185,46 @@ test("archive survives a failed replacement and retry without losing original li
   for (const line of original.raw.toString().trimEnd().split("\n").slice(1)) expect(all.has(line)).toBe(true);
   const archiveLines = firstArchive.trimEnd().split("\n");
   expect(new Set(archiveLines).size).toBe(archiveLines.length);
+});
+
+/** A session file with its prepared replacement, ready to commit. */
+async function preparedTrim() {
+  const directory = await mkdtemp(join(tmpdir(), "pi-archive-flush-"));
+  temporaryDirectories.push(directory);
+  const source = join(directory, "source.jsonl");
+  const replacement = join(directory, "replacement.jsonl");
+  const original = parse();
+  const checkpoint = serializeSession(buildCompactionCheckpoint(original));
+  await writeFile(source, original.raw);
+  await writeFile(replacement, checkpoint);
+  const commit = () => commitInPlace(source, replacement, original, original.entries.at(-1)!.id!);
+  return { source, archive: join(directory, "source.archive.jsonl"), original, checkpoint, commit };
+}
+
+test("trims on Windows, which refuses to flush a directory", async () => {
+  const { source, archive, original, checkpoint, commit } = await preparedTrim();
+  runAs("win32");
+  fault.flush = { target: "directory", code: "EPERM" };
+
+  commit();
+
+  expect(await readFile(source)).toEqual(checkpoint);
+  const kept = new Set((await readFile(archive, "utf8") + checkpoint.toString()).split("\n"));
+  for (const line of original.raw.toString().trimEnd().split("\n").slice(1)) expect(kept.has(line)).toBe(true);
+});
+
+test.each([
+  { platform: "win32", target: "file", code: "EPERM" },
+  { platform: "win32", target: "directory", code: "EIO" },
+  { platform: "linux", target: "directory", code: "EPERM" },
+] as const)("leaves the session untouched when the archive $target flush fails with $code on $platform", async ({ platform, ...flush }) => {
+  const { source, original, commit } = await preparedTrim();
+  runAs(platform);
+  fault.flush = flush;
+
+  expect(commit).toThrow(flush.code);
+
+  expect(await readFile(source)).toEqual(original.raw);
 });
 
 test("rejects a branch switch while a replacement is being prepared", async () => {

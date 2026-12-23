@@ -608,8 +608,20 @@ function appendArchive(path: string, records: string[]): void {
   } finally {
     closeSync(fd);
   }
-  const dir = openSync(dirname(path), "r");
-  try { fsyncSync(dir); } finally { closeSync(dir); }
+  flushDirectory(dirname(path));
+}
+
+/** Persist the directory entry of a new file, where the platform allows it. */
+function flushDirectory(path: string): void {
+  const dir = openSync(path, "r");
+  try {
+    fsyncSync(dir);
+  } catch (error) {
+    // Windows refuses to flush a directory opened for reading; the archive file is already flushed.
+    if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+  } finally {
+    closeSync(dir);
+  }
 }
 
 function entryLines(raw: Buffer): string[] {
