@@ -3,8 +3,7 @@ import { estimateTokens, type ExtensionAPI, type ProjectedSessionEntry } from "@
 import { createNativeCompactionAdapter } from "./native-compaction.js";
 import { Type } from "typebox";
 import registerSessionSurgery from "./src/index.ts";
-import { registerSessionResources } from "./src/session-resources.ts";
-import { registerSessionRefusals } from "./src/session-refusals.ts";
+import { registerSessionSource } from "./src/session-source.ts";
 
 function firstKeptEntryId(entries: ProjectedSessionEntry[], persistedIds: Set<string>, keepRecentTokens: number): string | null {
   // Only select persisted, visible message boundaries, never a tool result.
@@ -31,8 +30,7 @@ function firstKeptEntryId(entries: ProjectedSessionEntry[], persistedIds: Set<st
 
 export default function compactExtension(pi: ExtensionAPI) {
   registerSessionSurgery(pi);
-  registerSessionResources(pi);
-  void registerSessionRefusals(pi);
+  registerSessionSource(pi);
   let adapter: ReturnType<typeof createNativeCompactionAdapter> | undefined;
   let pending: {
     summary: string; fresh: boolean; sessionId: string; instructions: string;
@@ -76,7 +74,7 @@ export default function compactExtension(pi: ExtensionAPI) {
   pi.registerTool({
     name: "compact",
     label: "Compact",
-    description: "Use compact to replace stale context with your summary and continue the task. The summary takes effect before your next response; a newer call replaces a summary that is still pending. Call it directly, by itself, after every milestone, when stale output piles up, and before switching tasks. Earlier work stays readable and searchable through session:live and session:archive; read session:guide for details.",
+    description: "Use compact to replace stale context with your summary and continue the task. The summary takes effect before your next response; a newer call replaces a summary that is still pending. Call it directly, by itself, after every milestone, when stale output piles up, and before switching tasks. Earlier work stays readable at session:live and session:archive; read session: for details.",
     promptSnippet: "Compact stale context and continue from your summary",
     promptGuidelines: [
       "Call compact after every milestone, such as after planning before implementation or after implementation before testing. Also call it when stale output piles up, such as long logs, repeated notices or a finished investigation, and before switching tasks. Don't wait for the context to fill or for someone to ask.",

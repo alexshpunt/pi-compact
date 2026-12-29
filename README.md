@@ -18,7 +18,7 @@ The model-only `context_usage` tool reports estimated tokens, window size, remai
 
 ## Session history
 
-With Pi Agent IDE enabled, `read` and `search` can inspect the current session at `session:live` and removed entries at `session:archive`. Both resources are read-only. Read `session:guide` for addresses, paging, limits and errors.
+With Pi Agent IDE 2, a Codemode script can `read` the current session at `session:live` and the entries that compaction removed at `session:archive`. Both are read-only. `read("session:")` shows the paths of the two files and how to select lines of a large session.
 
 ## Session trimming
 

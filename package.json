@@ -29,7 +29,7 @@
     "typebox": "*"
   },
   "dependencies": {
-    "pi-agent-ide": "^1.1.0"
+    "pi-agent-ide": "^2.0.0"
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "^1.4.0",
