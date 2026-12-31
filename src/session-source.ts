@@ -19,9 +19,7 @@ export function registerSessionSource(pi: ExtensionAPI): void {
   void registerSource(pi, {
     scheme: "session:",
     example: "session:live",
-    read: async (address) => {
-      // Every other address has a file.
-      if (address !== "session:") return fileOf(address);
+    get help() {
       return `session:live     this session: ${fileOf("session:live")}
 session:archive  the entries that compaction removed: ${fileOf("session:archive")}
 
@@ -29,6 +27,8 @@ Each line is one entry as JSON. A session can be large, so select lines:
 await read("session:archive", { filter: line => line.includes("words"), map: line => line.slice(0, 300) })
 `;
     },
-    file: async (address) => (address === "session:" ? undefined : fileOf(address)),
+    // Every address has a file, and `read` of a file does not come here.
+    read: async (address) => fileOf(address),
+    file: async (address) => fileOf(address),
   });
 }
